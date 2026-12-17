@@ -82,13 +82,14 @@ const RULES = [
 ];
 
 const L = '\\p{L}\\p{N}';
-const wrap = (src) => new RegExp(`(?<![${L}])(?:${src})(?![${L}])`, 'u');
+// Không dùng lookbehind (Safari cũ không hỗ trợ): bắt cả ký tự đứng trước rồi bỏ qua nó.
+const wrap = (src) => new RegExp(`(?:^|[^${L}])(?:${src})(?![${L}])`, 'u');
 for (const r of RULES) {
   r.reVN = wrap(r.re);
   r.reAS = wrap(r.ascii || stripVN(r.re));
   if (r.noFlipWords) { r.nfVN = wrap(r.noFlipWords); r.nfAS = wrap(stripVN(r.noFlipWords)); }
 }
-const CARTOON_WORDS = { vn: new RegExp(`(?<![${L}])(?:hoạt hình|hoạt họa|vẽ)(?![${L}])`, 'gu'), as: new RegExp(`(?<![${L}])(?:hoat hinh|hoat hoa)(?![${L}])`, 'gu') };
+const CARTOON_WORDS = { vn: new RegExp(`(?:^|[^${L}])(?:hoạt hình|hoạt họa|vẽ)(?![${L}])`, 'gu'), as: new RegExp(`(?:^|[^${L}])(?:hoat hinh|hoat hoa)(?![${L}])`, 'gu') };
 const W = (vn) => ({ vn: wrap(vn), as: wrap(stripVN(vn)) });
 const NEG = W('bớt|giảm|đỡ|hạ|bỏ|không|tắt|đừng|kém');
 const LESS = W('hơi|chút|chút xíu|nhẹ|một tí|tí|xíu|tí xíu|1 chút|một chút|nhẹ nhàng thôi');

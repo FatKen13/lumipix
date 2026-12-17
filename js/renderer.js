@@ -671,6 +671,7 @@ export class Renderer {
   _tex(w, h, float = true, filter = null) {
     const gl = this.gl;
     const t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE15); // đơn vị riêng: không đè lên texture đang gắn cho lượt vẽ
     gl.bindTexture(gl.TEXTURE_2D, t);
     if (float && this.floatOK) gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, h);
     else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
@@ -700,6 +701,7 @@ export class Renderer {
   _uploadImage(img, mipmap) {
     const gl = this.gl;
     const t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE15); // đơn vị riêng: không đè lên texture đang gắn cho lượt vẽ
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
@@ -720,6 +722,7 @@ export class Renderer {
     if (this.beauty) { gl.deleteTexture(this.beauty.t1); gl.deleteTexture(this.beauty.t2); }
     const up = (data) => {
       const t = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE15);
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, M.w, M.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);

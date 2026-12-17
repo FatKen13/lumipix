@@ -117,6 +117,10 @@ assets/sample.jpg     ảnh mẫu (ảnh NASA, phạm vi công cộng)
 - Tách nền mất khoảng 8–10 giây mỗi lần bấm khi chạy bằng CPU (máy thử). Khi bấm vào một phần của vật (ví dụ mặt nước trong cốc), model có thể chỉ lấy phần đó: bấm vào thân vật hoặc Shift + bấm để thêm vùng.
 - Bản trên claude.ai không kèm model tách nền: dùng cách loang theo màu nền (tốt với nền trơn). Nếu không tách được thì giữ nguyên khung ảnh.
 - Ảnh 24MP bật hoạt hình cần GPU thật: chạy giả lập trên CPU mất khoảng 30–80 giây.
+- Làm đẹp & tách người dựa vào nhận diện khuôn mặt: người bị cắt mất nửa mặt ở mép ảnh có thể không được nhận ra (bấm "Thiếu một phần?" rồi chạm vào người đó để thêm khi đổi phông).
+- Đổi phông: mép tóc xoăn / tóc bay chưa hoàn hảo; vật nhiều phần (cốc + đĩa) có thể cần chạm thêm vài lần. Ảnh ghép lưu tối đa 4096 px.
+- Chưa xóa được vật thể / người thừa trong ảnh.
+- Bản trên claude.ai không có model khuôn mặt & tách nền: làm đẹp chỉ còn mịn/sáng da theo màu da, đổi phông dùng cách loang theo màu nền.
 
 ## Hướng phát triển
 

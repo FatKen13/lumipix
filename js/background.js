@@ -27,22 +27,27 @@ export function makeCanvas(w, h) {
 export function blurCanvas(src, radius) {
   const w = src.width, h = src.height;
   if (radius < 1) { const c = makeCanvas(w, h); c.getContext('2d').drawImage(src, 0, 0); return c; }
+  // thu nhỏ đúng tỉ lệ F ≈ radius/1.5 (các bước giảm một nửa cho mượt, bước cuối lẻ)
+  const F = Math.max(1, radius / 1.5);
+  const tw = Math.max(2, Math.round(w / F)), th = Math.max(2, Math.round(h / F));
   let cur = src, cw = w, ch = h;
-  const target = Math.max(1, radius / 2.2);
-  let f = 1;
-  while (f * 2 <= target && Math.min(cw, ch) > 4) {
-    const nw = Math.max(1, Math.round(cw / 2)), nh = Math.max(1, Math.round(ch / 2));
+  const step = (nw, nh) => {
     const c = makeCanvas(nw, nh), x = c.getContext('2d');
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
     x.drawImage(cur, 0, 0, nw, nh);
-    cur = c; cw = nw; ch = nh; f *= 2;
+    cur = c; cw = nw; ch = nh;
+  };
+  while (cw / 2 >= tw && ch / 2 >= th) step(Math.round(cw / 2), Math.round(ch / 2));
+  if (cw !== tw || ch !== th) step(tw, th);
+  // hai lượt hộp 3×3 ở độ phân giải nhỏ ≈ Gauss
+  for (let k = 0; k < 2; k++) {
+    const s2 = makeCanvas(cw, ch), sx = s2.getContext('2d');
+    sx.globalAlpha = 1 / 9; sx.globalCompositeOperation = 'lighter'; // cộng dồn đúng (source-over sẽ làm tối)
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sx.drawImage(cur, dx, dy);
+    cur = s2;
   }
-  // thêm một lớp 3×3 ở độ phân giải nhỏ để bớt "ô vuông" khi phóng lại
-  const s = makeCanvas(cw, ch), sx = s.getContext('2d');
-  sx.globalAlpha = 1 / 9; sx.globalCompositeOperation = 'lighter'; // cộng dồn đúng (source-over sẽ làm tối)
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sx.drawImage(cur, dx, dy);
   // phóng lại từng bước
-  let up = s; let uw = cw, uh = ch;
+  let up = cur, uw = cw, uh = ch;
   while (uw * 2 < w) {
     const c = makeCanvas(uw * 2, uh * 2), x = c.getContext('2d');
     x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';

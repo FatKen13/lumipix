@@ -84,6 +84,7 @@ function init() {
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (el.id === 'canvasWrap' && S.tab === 'icon' && !document.body.classList.contains('simple')) { iconPick(e); return; }
+      if (el.id === 'canvasWrap' && S.bgPick) { bgAddPoint(e); return; }
       if (el.id === 'canvasWrap' && bgDraggable()) { bgDragStart(e); return; }
       hold(true);
     });
@@ -140,7 +141,7 @@ async function openFile(file) {
     renderer.setSource(bitmap, preview);
     S.manual = {}; S.strength = 1; $('strength').value = 100; $('strengthVal').textContent = '100%';
     $('drop').hidden = true; $('canvasWrap').hidden = false; $('toolbar').hidden = false;
-    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S.beauty = null; S._bm = null; S.bg = null; S.bgMask = null; S.bgCache = {}; bgShow(); S._palKey = null; S._galleryKey = null;
+    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S.beauty = null; S._bm = null; S.bg = null; S.bgMask = null; S.bgMaskGeo = null; S.bgCache = {}; bgShow(); S._palKey = null; S._galleryKey = null;
     S.icon.points = []; S.icon.mask = null; S.icon.bgColor = null; S.icon.art = null;
     $('simpleIcon').hidden = true;
     render();
@@ -1183,7 +1184,7 @@ init();
 window.LumiPix = { state: S, get renderer() { return renderer; } };
 
 // ---------------------------------------------------------------- chế độ đơn giản
-const UNSUPPORTED = /(?<![\p{L}])(xóa|xoá|xoa|tẩy|tay vat|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u;
+const UNSUPPORTED = /(?:^|[^\p{L}])(xóa|xoá|xoa|tẩy|tay vat|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u;
 
 function initSimple() {
   const advanced = localStorage.getItem('lumipix.mode') === 'advanced';
@@ -1482,6 +1483,12 @@ function initBg() {
       say('✓ Đã ghép vào ảnh nền mới. Kéo người trên ảnh để đổi chỗ, chỉnh "Cỡ người" cho vừa.', 'ok');
     } catch (err) { toast('Không mở được ảnh nền: ' + err.message); }
   });
+  $('btnBgAdd').addEventListener('click', () => {
+    S.bgPick = !S.bgPick;
+    document.body.classList.toggle('pick-mode', S.bgPick);
+    $('btnBgAdd').classList.toggle('active', S.bgPick);
+    if (S.bgPick) say('Chạm vào phần người/vật bị thiếu trên ảnh.', 'muted');
+  });
   $('btnBgOff').addEventListener('click', () => { if (S.history) S.history.push(snapshot()); S.bg = null; bgShow(); render(); });
   for (const [id, k] of [['bgScale', 'scale'], ['bgBlur', 'blur'], ['bgMatch', 'match']]) {
     $(id).addEventListener('input', () => { if (!S.bg) return; S.bg[k] = k === 'scale' ? +$(id).value / 100 : +$(id).value; bgShow(); bgSoon(); });
@@ -1498,6 +1505,7 @@ function bgShow() {
   document.querySelectorAll('#bgColors button').forEach((b) => b.classList.toggle('active', b.dataset.c === B.color));
   $('bgScaleRow').hidden = B.mode !== 'image';
   $('bgMatchRow').hidden = B.mode !== 'image';
+  $('btnBgAdd').hidden = B.mode === 'image';
   if (B.scale != null) { $('bgScale').value = Math.round(B.scale * 100); $('bgScaleV').textContent = Math.round(B.scale * 100) + '%'; }
   $('bgBlur').value = B.blur; $('bgBlurV').textContent = B.blur;
   $('bgMatch').value = B.match; $('bgMatchV').textContent = B.match;
@@ -1527,27 +1535,44 @@ async function ensurePersonMask() {
     const m = await segmentSubject(S.big, pts, (t) => busy(true, t));
     const b = maskBox(m);
     if (!b) { toast('Không tách được người/chủ thể trong ảnh này.'); return false; }
-    S.bgMask = m; S.bgBox = b;
+    S.bgMask = m; S.bgBox = b; S.bgMaskGeo = null;
+    if (!S.A.faces.length) toast('Không thấy người: đã tách vật chính giữa ảnh. Nếu thiếu phần nào, bấm "Thiếu một phần?" rồi chạm vào chỗ đó.', 7000);
     if (m.note) toast(m.note, 6000);
     return true;
   } catch (e) { console.error(e); toast('Lỗi tách nền: ' + e.message, 6000); return false; }
   finally { busy(false); }
 }
 
-// Công thức cho lớp người: giữ mọi chỉnh sửa trừ xoay/cắt (để khớp mặt nạ).
-function personRecipe() {
-  const r = currentRecipe();
-  r.rotate = 0; r.crop = null;
-  return r;
+// Mặt nạ người chuyển sang khung ảnh xuất (theo xoay/cắt hiện tại).
+function bgMaskFor(geo) {
+  const m = S.bgMask;
+  if (S.bgMaskGeo && S.bgMaskGeo.key === geo.key) return S.bgMaskGeo;
+  const k = m.w / renderer.W;
+  const ow = Math.max(8, Math.round(geo.outW * k)), oh = Math.max(8, Math.round(geo.outH * k));
+  const c = makeCanvas(ow, oh), x = c.getContext('2d', { willReadFrequently: true });
+  const [m00, m01, t0] = geo.m0, [m10, m11, t1] = geo.m1;
+  // điểm mặt nạ nguồn u → điểm mặt nạ xuất q = Mᵀ(u − k·t)
+  x.setTransform(m00, m01, m10, m11, -(m00 * k * t0 + m10 * k * t1), -(m01 * k * t0 + m11 * k * t1));
+  x.imageSmoothingEnabled = true;
+  x.drawImage(maskToCanvas(m), 0, 0);
+  const d = x.getImageData(0, 0, ow, oh).data, alpha = new Float32Array(ow * oh);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = d[i * 4 + 3] / 255;
+  const out = { w: ow, h: oh, alpha, key: geo.key };
+  out.box = maskBox(out) || { x: 0, y: 0, w: 1, h: 1 };
+  S.bgMaskGeo = out;
+  return out;
 }
 
 let bgTimer = 0;
 function bgSoon(ms = 120) { clearTimeout(bgTimer); bgTimer = setTimeout(() => bgCompose().catch((e) => console.error(e)), ms); }
 
 // Dựng ảnh ghép. maxSide: cạnh dài ảnh kết quả. Trả về canvas.
-async function bgBuild(maxSide) {
-  const B = S.bg, W0 = renderer.W, H0 = renderer.H, box = S.bgBox;
-  const C = S.bgCache;
+async function bgBuild(maxSide, fast = false) {
+  const B = S.bg, C = S.bgCache;
+  const pr = currentRecipe();
+  const geo = renderer.geometry(pr);
+  const W0 = geo.outW, H0 = geo.outH;
+  const pmask = bgMaskFor(geo), box = pmask.box;
   let FW, FH;
   if (B.mode === 'image') { const k = Math.min(1, maxSide / Math.max(B.img.width, B.img.height)); FW = Math.round(B.img.width * k); FH = Math.round(B.img.height * k); }
   else { const k = Math.min(1, maxSide / Math.max(W0, H0)); FW = Math.round(W0 * k); FH = Math.round(H0 * k); }
@@ -1567,12 +1592,11 @@ async function bgBuild(maxSide) {
   PL = Math.max(64, Math.min(PL, maxSide * 2, Math.max(W0, H0), renderer.maxTex));
   // bậc thang kích thước để kéo/thu phóng không phải dựng lại liên tục
   PL = Math.min(Math.max(W0, H0), renderer.maxTex, Math.ceil(PL / 256) * 256);
-  const pr = personRecipe();
   const pKey = JSON.stringify(pr) + '|' + PL;
   if (C.pKey !== pKey) {
     const img = renderer.renderToImageData(pr, PL, S.A.noise.sigmaNative / 255);
     const small = shrinkImageData(img, 1280);
-    const aSmall = refineMask(S.bgMask, small);
+    const aSmall = refineMask(pmask, small);
     C.person = img; C.alpha = upsampleAlpha(aSmall, small.width, small.height, img.width, img.height);
     C.pKey = pKey; C.layerKey = null; C.bKey = null;
     C.pMean = meanLinear(img, C.alpha);
@@ -1609,7 +1633,8 @@ async function bgBuild(maxSide) {
     dest = { sx, sy, sw, sh, w: dw, h: dh, x: B.x * FW - dw / 2, y: B.y * FH - dh };
   } else dest = { sx: 0, sy: 0, sw: PW, sh: PH, x: 0, y: 0, w: FW, h: FH };
   const shadow = B.mode === 'image' && dest.y + dest.h < FH - 2 ? 0.8 : 0;
-  return composite({ bg: C.bg, person: C.layer, dest, wrap: B.mode === 'image' ? 0.45 : B.mode === 'color' ? 0.15 : 0.25, shadow, W: FW, H: FH });
+  const wrap = fast ? 0 : B.mode === 'image' ? 0.45 : B.mode === 'color' ? 0.15 : 0.25;
+  return composite({ bg: C.bg, person: C.layer, dest, wrap, shadow, W: FW, H: FH });
 }
 
 async function bgCompose() {
@@ -1617,7 +1642,7 @@ async function bgCompose() {
   if (S.bg.mode === 'image' && !S.bg.img) return;
   const v = $('viewer'), dpr = Math.min(window.devicePixelRatio || 1, 2);
   const side = Math.min(1600, Math.round(Math.max(v.clientWidth, v.clientHeight) * dpr));
-  S.bg.canvas = await bgBuild(side);
+  S.bg.canvas = await bgBuild(side, !!drag);
   render();
 }
 
@@ -1631,7 +1656,7 @@ function bgDragStart(e) {
     S.bg.y = clamp(drag.by + (ev.clientY - drag.y0) / drag.h, 0.1, 1.6);
     bgSoon(16);
   };
-  const up = () => { drag = null; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+  const up = () => { drag = null; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); bgSoon(0); };
   window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
 }
 
@@ -1646,5 +1671,26 @@ async function saveBgImage() {
     S.bgCache.pKey = null; S.bgCache.bKey = null; // trả bộ nhớ đệm về cỡ xem trước
     bgSoon(50);
   } catch (e) { console.error(e); toast('Lỗi khi lưu: ' + e.message, 6000); }
+  finally { busy(false); }
+}
+
+// Chạm thêm vùng bị thiếu (chế độ làm mờ / nền màu: ảnh ghép trùng khung ảnh đã sửa).
+async function bgAddPoint(e) {
+  S.bgPick = false; document.body.classList.remove('pick-mode'); $('btnBgAdd').classList.remove('active');
+  const r = $('comp').getBoundingClientRect();
+  const u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  const geo = renderer.geometry(currentRecipe());
+  const px = u * geo.outW, py = v * geo.outH;
+  const sx = geo.m0[0] * px + geo.m0[1] * py + geo.m0[2], sy = geo.m1[0] * px + geo.m1[1] * py + geo.m1[2];
+  const pt = { x: clamp(sx / renderer.W, 0, 1), y: clamp(sy / renderer.H, 0, 1) };
+  busy(true, 'Đang thêm vùng…');
+  try {
+    await nextFrame();
+    const m = await segmentSubject(S.big, [pt], (t) => busy(true, t));
+    S.bgMask = unionMask(S.bgMask, m); S.bgBox = maskBox(S.bgMask); S.bgMaskGeo = null; S.bgCache.pKey = null;
+    say('✓ Đã thêm vùng.', 'ok');
+    await bgCompose();
+  } catch (err) { console.error(err); toast('Lỗi tách nền: ' + err.message); }
   finally { busy(false); }
 }
