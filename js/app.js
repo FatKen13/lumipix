@@ -1,4 +1,4 @@
-// LumiPix v0.2 — giao diện & điều phối.
+// LumiPix v0.3 — giao diện & điều phối.
 import { toImageData, OffscreenCanvasOr, fmtPct, fmtNum, round, nextFrame, clamp, linToOklab, SRGB_TO_LIN } from './util.js';
 import { analyzeImage } from './analyze.js';
 import { detectFaces } from './face.js';
@@ -8,6 +8,7 @@ import { LAYERS, buildMasks, drawOverlay } from './overlay.js';
 import * as AI from './ai.js';
 import { STYLES, CARTOON_PARAMS, autoCartoon, kmeansPalette, paletteHex, randomVariant } from './cartoon.js';
 import { segmentSubject, maskBox, unionMask } from './segment.js';
+import { parsePrompt, CHIPS } from './prompt.js';
 import { composeIcon, downscale, makeZip, suggestBackgrounds, subjectColor, SHAPES, DEFAULT_ICON, ICON_SIZES } from './icon.js';
 
 const $ = (id) => document.getElementById(id);
@@ -75,7 +76,7 @@ function init() {
   });
   // Giữ để xem gốc
   const hold = (on) => { if (!S.bitmap || S.showOriginal === on) return; S.showOriginal = on; $('badge').hidden = !on; render(); };
-  for (const el of [$('btnHold'), $('canvasWrap')]) {
+  for (const el of [$('btnHold'), $('canvasWrap'), $('btnSimpleHold')]) {
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (el.id === 'canvasWrap' && S.tab === 'icon') { iconPick(e); return; }
@@ -111,6 +112,7 @@ function init() {
   initCartoon();
   initIcon();
   initAI();
+  initSimple();
 }
 
 // ---------------------------------------------------------------- mở & phân tích ảnh
@@ -133,6 +135,7 @@ async function openFile(file) {
     $('drop').hidden = true; $('canvasWrap').hidden = false; $('toolbar').hidden = false;
     S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S._palKey = null; S._galleryKey = null;
     S.icon.points = []; S.icon.mask = null; S.icon.bgColor = null; S.icon.art = null;
+    $('simpleIcon').hidden = true;
     render();
     await analyze();
   } catch (e) {
@@ -172,6 +175,9 @@ async function analyze() {
   S.masks = buildMasks(A, big);
   const ev = evaluate(A);
   S.issues = ev.issues; S.scores = ev.scores; S.scene = ev.scene;
+  S.defaultEnabled = S.issues.map((i) => i.enabled);
+  S.history = [];
+  simpleReady();
   $('btnExportJson').disabled = false; $('btnSave').disabled = false; $('btnAI').disabled = false;
   renderAnalysisTab();
   renderCartoonTab();
@@ -231,6 +237,7 @@ async function computeAfter() {
   const r = S.recipe;
   if (r.cartoon) {
     $('afterLine').innerHTML = '<span class="muted">Đang bật hoạt hình: điểm chất lượng chỉ tính cho ảnh thật.</span>';
+    $('simpleScore').textContent = `Đang ở kiểu ${STYLES[r.cartoon.style].label}.`;
     return;
   }
   const A0 = S.A;
@@ -259,6 +266,7 @@ async function computeAfter() {
   S.after = ev.scores;
   const d = ev.scores.total - S.scores.total;
   $('afterLine').innerHTML = `Sau khi sửa (ước tính): <b>${ev.scores.total}</b> ${d >= 0 ? '▲ +' + d : '▼ ' + d}`;
+  $('simpleScore').textContent = `Điểm chất lượng: ${S.scores.total} → ${ev.scores.total} (ước tính, thang 100).`;
 }
 
 // ---------------------------------------------------------------- tab Tổng quan
@@ -804,6 +812,7 @@ function iconCompose() {
     `<button class="none${O.bg === 'transparent' ? ' active' : ''}" data-bg="transparent" title="Trong suốt"></button>`;
   $('iv-outline').textContent = O.outline; $('iv-padding').textContent = O.padding + '%'; $('iv-ring').textContent = O.ring;
   const how = m.method === 'model' ? 'tách bằng model' : 'tách theo màu nền';
+  if (!$('simpleIcon').hidden) drawSimpleIcon();
   $('iconNote').textContent = `Chủ thể: ${how} · ${S.icon.points.length} điểm chọn. ` +
     (cp.full ? 'Giữ nguyên nền ảnh (chủ thể chiếm gần hết ảnh hoặc không tách được nền rõ ràng). ' : '') + (S.icon.note || '');
 }
@@ -1004,6 +1013,13 @@ async function saveImage() {
 }
 
 // ---------------------------------------------------------------- AI & chi phí
+let samplePromise = Promise.resolve(null);
+function logAI(usage, purpose) {
+  const L = AI.loadLedger();
+  L.push({ time: new Date().toISOString(), ...usage, purpose });
+  AI.saveLedger(L);
+  if (S._renderLedger) S._renderLedger();
+}
 function initAI() {
   const st = AI.loadSettings();
   let prices = AI.loadPrices();
@@ -1041,6 +1057,7 @@ function initAI() {
     $('ledgerNote').hidden = !L.some((e) => e.estimated);
   };
   fillModels(); renderPrices(); renderLedger();
+  S._renderLedger = renderLedger;
   const saveSt = () => { st.model = $('aiModel').value; st.effort = $('aiEffort').value; st.usdToVnd = +$('usdVnd').value || 0; AI.saveSettings(st); renderLedger(); };
   $('aiModel').addEventListener('change', saveSt);
   $('aiEffort').addEventListener('change', saveSt);
@@ -1060,7 +1077,7 @@ function initAI() {
     download(new Blob([rows.join('\n')], { type: 'text/csv' }), 'lumipix-chi-phi-ai.csv');
   });
   $('aiProvider').value = 'api';
-  let samplePromise = cap('sample');
+  samplePromise = cap('sample');
   samplePromise.then((smp) => {
     if (!smp) return;
     $('aiProviderRow').hidden = false;
@@ -1103,10 +1120,7 @@ function initAI() {
       } else {
         r = await AI.critique({ apiKey: key, model: $('aiModel').value, effort: $('aiEffort').value, jpegBase64: b64, summary });
       }
-      const L = AI.loadLedger();
-      L.push({ time: new Date().toISOString(), ...r.usage, purpose: 'nhan_xet_anh' });
-      AI.saveLedger(L);
-      renderLedger();
+      logAI(r.usage, 'nhan_xet_anh');
       if (r.refused) { $('aiResult').innerHTML = '<div class="ai-box">AI từ chối yêu cầu này.</div>'; return; }
       S.aiLast = { at: new Date().toISOString(), usage: r.usage, result: r.result };
       showAI(r.result);
@@ -1138,3 +1152,161 @@ function showAI(res) {
 init();
 // Hook nhỏ để kiểm thử tự động / gỡ lỗi trong console.
 window.LumiPix = { state: S, get renderer() { return renderer; } };
+
+// ---------------------------------------------------------------- chế độ đơn giản
+const UNSUPPORTED = /(?<![\p{L}])(xóa|xoá|xoa|tẩy|tay vat|phông|phong nen|đổi nền|doi nen|ghép|ghep|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u;
+
+function initSimple() {
+  const advanced = localStorage.getItem('lumipix.mode') === 'advanced';
+  setMode(advanced);
+  $('btnMode').addEventListener('click', () => setMode(document.body.classList.contains('simple')));
+  $('chips').innerHTML = CHIPS.map(([l, cmd]) => `<button class="chip" type="button" data-cmd="${esc(cmd)}" disabled>${esc(l)}</button>`).join('');
+  $('chips').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) runPrompt(b.dataset.cmd, b.textContent); });
+  $('askForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const t = $('askInput').value.trim();
+    if (!t) return;
+    runPrompt(t);
+  });
+  $('btnSimpleSave').addEventListener('click', saveImage);
+  $('btnSimpleIconPng').addEventListener('click', saveIconPng);
+  $('btnSimpleIconZip').addEventListener('click', saveIconZip);
+  $('btnSimpleIconClose').addEventListener('click', () => { $('simpleIcon').hidden = true; });
+}
+
+function setMode(advanced) {
+  document.body.classList.toggle('simple', !advanced);
+  localStorage.setItem('lumipix.mode', advanced ? 'advanced' : 'simple');
+  $('btnMode').textContent = advanced ? '◂ Đơn giản' : 'Nâng cao ▸';
+  if (advanced && S.tab === 'icon') onIconTab();
+  if (S.bitmap) requestAnimationFrame(render);
+}
+
+function simpleReady() {
+  for (const el of [$('askInput'), $('askBtn'), $('btnSimpleSave'), $('btnSimpleHold'), ...document.querySelectorAll('.chip')]) el.disabled = false;
+  const n = S.issues.filter((i) => i.enabled).length;
+  say(n ? `✓ Đã tự sửa ${n} điểm: ${S.issues.filter((i) => i.enabled).slice(0, 4).map((i) => i.title.toLowerCase()).join(' · ')}${n > 4 ? '…' : ''}.` : '✓ Ảnh đã khá đẹp, không cần sửa nhiều.', 'ok');
+}
+
+function say(html, cls = '') { $('said').innerHTML = `<span class="${cls}">${html}</span>`; }
+
+function snapshot() {
+  return { en: S.issues.map((i) => i.enabled), strength: S.strength, manual: JSON.parse(JSON.stringify(S.manual)), cartoon: S.cartoon ? JSON.parse(JSON.stringify(S.cartoon)) : null };
+}
+function restore(sn) {
+  sn.en.forEach((e, i) => { if (S.issues[i]) S.issues[i].enabled = e; });
+  S.strength = sn.strength; S.manual = sn.manual; S.cartoon = sn.cartoon;
+}
+function syncControls() {
+  $('strength').value = Math.round(S.strength * 100); $('strengthVal').textContent = Math.round(S.strength * 100) + '%';
+  renderCartoonTab();
+  update();
+}
+
+async function runPrompt(text, label) {
+  if (!S.A) { toast('Mở một ảnh trước đã.'); return; }
+  const p = parsePrompt(text);
+  if (p.unknown) {
+    if (UNSUPPORTED.test(text.toLowerCase())) {
+      say('Xóa vật thể, đổi phông nền, ghép ảnh: LumiPix <b>chưa làm được</b> (đang có trong kế hoạch). Thử: sáng hơn, ấm hơn, mịn da, hoạt hình…', 'warn');
+      return;
+    }
+    await askAI(text);
+    return;
+  }
+  const notes = await applyActions(p.actions);
+  say('✓ ' + esc(p.understood.join(' · ')) + (notes.length ? ` <span class="muted">(${esc(notes.join('; '))})</span>` : ''), 'ok');
+  if (!label) $('askInput').value = '';
+}
+
+async function applyActions(actions) {
+  const notes = [];
+  const before = snapshot();
+  let changed = false, doSave = false, doIcon = false;
+  for (const a of actions) {
+    if (a.type === 'undo') {
+      const sn = S.history.pop();
+      if (!sn) { notes.push('không còn gì để hoàn tác'); continue; }
+      restore(sn); syncControls();
+      return notes;
+    }
+    if (a.type === 'adjust' && PARAMS[a.key]) {
+      const d = PARAMS[a.key];
+      const v = clamp((S.manual[a.key] || 0) + a.delta, d.min, d.max);
+      S.manual[a.key] = round(v, a.key === 'exposure' ? 2 : 0); changed = true;
+    } else if (a.type === 'set' && PARAMS[a.key]) {
+      S.manual[a.key] = a.value; changed = true;
+    } else if (a.type === 'strength') {
+      S.strength = clamp(round(S.strength + a.delta, 2), 0, 1.5); changed = true;
+    } else if (a.type === 'issue') {
+      const it = S.issues.find((i) => i.id === a.id);
+      if (!it) notes.push(a.id === 'tilt' ? 'ảnh không bị nghiêng' : 'không có gợi ý cắt cho ảnh này');
+      else { it.enabled = a.on; changed = true; }
+    } else if (a.type === 'auto') {
+      S.manual = {}; S.strength = 1; S.cartoon = null;
+      S.issues.forEach((i, k) => { i.enabled = S.defaultEnabled[k]; });
+      changed = true;
+    } else if (a.type === 'original') {
+      S.manual = {}; S.cartoon = null;
+      S.issues.forEach((i) => { i.enabled = false; });
+      notes.push('gõ "tự động" để sửa lại'); changed = true;
+    } else if (a.type === 'cartoon') {
+      S.cartoon = a.style === 'none' ? null : autoCartoon(S.A, a.style); changed = true;
+    } else if (a.type === 'icon') doIcon = true;
+    else if (a.type === 'save') doSave = true;
+  }
+  if (changed) {
+    S.history.push(before);
+    if (S.history.length > 40) S.history.shift();
+    if (S.cartoon && S.manual.saturation === -100 && S.cartoon.mode !== 'sketch') notes.push('hoạt hình trên ảnh đen trắng');
+    syncControls();
+  }
+  if (doIcon) await simpleIcon();
+  if (doSave) await saveImage();
+  return notes;
+}
+
+async function simpleIcon() {
+  $('simpleIcon').hidden = false;
+  if (!S.icon.mask) { S.icon.points = autoIconPoints(); await iconSegment(); }
+  else { S.icon.art = null; iconCompose(); }
+  drawSimpleIcon();
+}
+function drawSimpleIcon() {
+  if (!S.icon.canvas) return;
+  const c = $('simpleIconCanvas').getContext('2d');
+  c.clearRect(0, 0, 320, 320); c.drawImage(S.icon.canvas, 0, 0, 320, 320);
+}
+
+async function askAI(text) {
+  const smp = await samplePromise;
+  const key = AI.getKey();
+  if (!smp && !key) {
+    say(`Chưa hiểu “${esc(text)}”. Thử các câu như: <i>sáng hơn chút, ấm hơn, bớt rực, mịn da, nét hơn, đen trắng, làm hoạt hình, làm icon, hoàn tác</i>. ` +
+      'Muốn Claude hiểu cả câu khó: Nâng cao → AI &amp; Chi phí → nhập khóa API.', 'warn');
+    return;
+  }
+  say('Đang nhờ Claude hiểu câu này…', 'muted');
+  $('askBtn').disabled = true;
+  try {
+    const p = S.recipe.params;
+    const context = {
+      loai_anh: (S.A.sceneType || []).map((x) => x.label), so_khuon_mat: S.A.faces.length,
+      dang_hoat_hinh: S.cartoon ? S.cartoon.style : 'none',
+      chinh_hien_tai: Object.fromEntries(Object.entries(p).filter(([, v]) => v).map(([k, v]) => [k, round(v, 2)])),
+    };
+    const r = smp
+      ? await AI.interpretViaSample({ sample: smp, text, context })
+      : await AI.interpretPrompt({ apiKey: key, model: AI.loadSettings().model, effort: 'low', text, context });
+    logAI(r.usage, 'hieu_cau_lenh');
+    const res = r.result || {};
+    const actions = AI.aiResultToActions(res);
+    if (!res.hieu_duoc || !actions.length) { say('Claude: ' + esc(res.tra_loi || 'Không làm được yêu cầu này.'), 'warn'); return; }
+    const notes = await applyActions(actions);
+    say('✓ Claude: ' + esc(res.tra_loi || 'đã chỉnh.') + (notes.length ? ` <span class="muted">(${esc(notes.join('; '))})</span>` : ''), 'ok');
+    $('askInput').value = '';
+  } catch (e) {
+    console.error(e);
+    say('Lỗi khi nhờ Claude: ' + esc(e.message), 'warn');
+  } finally { $('askBtn').disabled = false; }
+}

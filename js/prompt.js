@@ -1,0 +1,144 @@
+// LumiPix — hiểu câu lệnh chỉnh ảnh tiếng Việt (có dấu hoặc không dấu), chạy ngay trên máy.
+// parsePrompt("sáng hơn chút, ấm hơn") → { actions:[...], understood:[nhãn...], unknown:boolean }
+//
+// Các loại action:
+//   {type:'adjust', key, delta}        cộng dồn vào chỉnh tay (PARAMS trong issues.js)
+//   {type:'set', key, value}           đặt giá trị tuyệt đối (ví dụ đen trắng)
+//   {type:'strength', delta}           mức độ sửa tự động
+//   {type:'issue', id, on}             bật/tắt một cách sửa (tilt, composition)
+//   {type:'auto'} {type:'original'} {type:'undo'} {type:'save'} {type:'icon'}
+//   {type:'cartoon', style}            'none' để tắt
+
+export const stripVN = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+
+// Từ khóa viết có dấu; bản không dấu được sinh tự động. ascii: mẫu riêng khi người dùng gõ không dấu
+// (để "tôi"/"sang" không bị hiểu nhầm thành "tối"/"sáng").
+// sign: 'flip' = đảo chiều khi có "bớt/giảm" hoặc khi là câu chê ("ảnh tối quá" → làm sáng);
+//       'neg' = chỉ đảo khi có "bớt/giảm"; 'fixed' = không bao giờ đảo.
+const RULES = [
+  { re: 'hoàn tác|quay lại|trở lại|lùi lại|undo|làm lại từ đầu', act: () => [{ type: 'undo' }], label: 'Hoàn tác', sign: 'fixed', only: true },
+  { re: 'ảnh gốc|về gốc|bỏ hết|xóa hết|như cũ|không sửa|reset|nguyên bản', act: () => [{ type: 'original' }], label: 'Về ảnh gốc', sign: 'fixed', only: true },
+  { re: 'tắt hoạt hình|bỏ hoạt hình|tắt hoạt họa|bỏ hoạt họa|ảnh thật|bỏ vẽ|tắt vẽ', act: () => [{ type: 'cartoon', style: 'none' }], label: 'Tắt hoạt hình', sign: 'fixed' },
+  { re: 'icon|avatar|ảnh đại diện|sticker|biểu tượng|hình đại diện|logo', act: () => [{ type: 'icon' }], label: 'Làm icon', sign: 'fixed' },
+  { re: 'truyện tranh|comic|manga|tranh truyện', act: () => [{ type: 'cartoon', style: 'comic' }], label: 'Truyện tranh', sign: 'fixed' },
+  { re: 'anime|hoạt hình nhật', act: () => [{ type: 'cartoon', style: 'anime' }], label: 'Anime', sign: 'fixed' },
+  { re: 'màu nước|watercolor|thủy mặc', act: () => [{ type: 'cartoon', style: 'watercolor' }], label: 'Màu nước', sign: 'fixed' },
+  { re: 'phẳng|vector|flat|tối giản', act: () => [{ type: 'cartoon', style: 'flat' }], label: 'Màu phẳng', sign: 'fixed' },
+  { re: 'pixel|8 ?bit|điện tử|ô vuông', act: () => [{ type: 'cartoon', style: 'pixel' }], label: 'Pixel', sign: 'fixed' },
+  { re: 'phác thảo|bút chì|vẽ chì|sketch|vẽ tay|chì', act: () => [{ type: 'cartoon', style: 'sketch' }], label: 'Phác thảo', sign: 'fixed' },
+  { re: 'dễ thương|cute|chibi|đáng yêu|hoạt hình|hoạt họa|cartoon|vẽ', ascii: 'de thuong|cute|chibi|dang yeu|hoat hinh|hoat hoa|cartoon|ve tranh|ve hoat hinh', act: () => [{ type: 'cartoon', style: 'cute' }], label: 'Hoạt hình dễ thương', sign: 'fixed' },
+  { re: '(?:sửa|chỉnh|hiệu ứng|mức) (?:mạnh|nhiều|đậm)(?: hơn)?', act: (m) => [{ type: 'strength', delta: 0.25 * m }], label: 'Sửa mạnh hơn', labelNeg: 'Sửa nhẹ hơn', sign: 'neg' },
+  { re: '(?:sửa|chỉnh|hiệu ứng|mức) (?:nhẹ|ít)(?: hơn)?|tự nhiên', act: (m) => [{ type: 'strength', delta: -0.25 * m }], label: 'Sửa nhẹ hơn', labelNeg: 'Sửa mạnh hơn', sign: 'neg' },
+  { re: 'tự động|tự sửa|auto|sửa giúp|sửa đi|chuẩn|đẹp', act: () => [{ type: 'auto' }], label: 'Tự động sửa', sign: 'fixed' },
+  { re: 'ngược sáng|ngược nắng', act: (m) => [{ type: 'adjust', key: 'shadows', delta: 30 * m }, { type: 'adjust', key: 'faceLight', delta: 20 * m }], label: 'Sửa ngược sáng', sign: 'fixed' },
+  { re: 'mịn da|làm mịn|mịn|mượt|nhiễu|noise|hạt|sạn', act: (m) => [{ type: 'adjust', key: 'denoise', delta: 30 * m }], label: 'Mịn hơn / giảm nhiễu', labelNeg: 'Bớt làm mịn', sign: 'neg',
+    ascii: 'min da|lam min|min|muot|(?:giam|bot|khu|loc|chong|bi|het|nhieu) nhieu|noise|hat|san', noFlipWords: 'nhiễu|noise|hạt|sạn' },
+  { re: '(?:sáng|trắng) (?:da|mặt|khuôn mặt)|(?:da|mặt|khuôn mặt) (?:sáng|tối|đen|thiếu sáng)|làm sáng mặt', act: (m) => [{ type: 'adjust', key: 'faceLight', delta: 30 * m }], label: 'Sáng mặt', labelNeg: 'Bớt sáng mặt', sign: 'neg' },
+  { re: 'vùng sáng|chỗ sáng|cháy sáng|bị cháy|chỗ cháy|cháy|bầu trời|trời', act: (m) => [{ type: 'adjust', key: 'highlights', delta: -30 * m }], label: 'Giữ chi tiết vùng sáng', sign: 'fixed' },
+  { re: 'vùng tối|chỗ tối|bóng tối|vùng bóng|chi tiết tối|bóng', act: (m) => [{ type: 'adjust', key: 'shadows', delta: 30 * m }], label: 'Mở vùng tối', sign: 'fixed' },
+  { re: 'đen trắng|trắng đen|xám|grayscale|black ?white', act: () => [{ type: 'set', key: 'saturation', value: -100 }], label: 'Đen trắng', sign: 'fixed' },
+  { re: 'có màu lại|bỏ đen trắng|tắt đen trắng|màu lại', act: () => [{ type: 'set', key: 'saturation', value: 0 }], label: 'Có màu lại', sign: 'fixed' },
+  { re: 'sắc nét|nét|rõ|sharp|mờ|nhòe|nhoè', act: (m) => [{ type: 'adjust', key: 'sharpen', delta: 25 * m }, { type: 'adjust', key: 'clarity', delta: 10 * m }], label: 'Nét hơn', labelNeg: 'Bớt nét', sign: 'neg', noFlipWords: 'mờ|nhòe|nhoè' },
+  { re: 'tương phản|contrast|đậm nhạt|có khối|bật', act: (m) => [{ type: 'adjust', key: 'contrast', delta: 15 * m }], label: 'Tăng tương phản', labelNeg: 'Giảm tương phản', sign: 'flip' },
+  { re: 'ấm|vàng|warm|nắng', act: (m) => [{ type: 'adjust', key: 'temperature', delta: 15 * m }], label: 'Ấm hơn', labelNeg: 'Mát hơn', sign: 'flip' },
+  { re: 'mát|lạnh|cool|xanh', act: (m) => [{ type: 'adjust', key: 'temperature', delta: -15 * m }], label: 'Mát hơn', labelNeg: 'Ấm hơn', sign: 'flip' },
+  { re: 'hồng hào|hồng', act: (m) => [{ type: 'adjust', key: 'tint', delta: 8 * m }, { type: 'adjust', key: 'vibrance', delta: 6 * m }], label: 'Hồng hào', labelNeg: 'Bớt hồng', sign: 'flip' },
+  { re: 'rực|tươi|sặc sỡ|màu mè|rực rỡ|vivid|màu đậm|đậm màu|nhiều màu|rõ màu', act: (m) => [{ type: 'adjust', key: 'vibrance', delta: 20 * m }], label: 'Màu tươi hơn', labelNeg: 'Màu dịu hơn', sign: 'flip' },
+  { re: 'nhạt màu|bớt màu|nhạt|dịu|nhẹ nhàng|trầm|vintage|cổ điển|phai', act: (m) => [{ type: 'adjust', key: 'saturation', delta: -18 * m }], label: 'Màu dịu hơn', labelNeg: 'Màu tươi hơn', sign: 'flip' },
+  { re: 'thiếu sáng', act: (m) => [{ type: 'adjust', key: 'exposure', delta: 0.35 * m }], label: 'Sáng hơn', sign: 'fixed' },
+  { re: 'sáng|bright|tỏa sáng',
+    ascii: '(?:lam|tang|do|them|cho) sang|sang (?:hon|len|lai|ra|chut|mot|them|nua|qua|ti|xiu)|bright|^sang$',
+    act: (m) => [{ type: 'adjust', key: 'exposure', delta: 0.3 * m }], label: 'Sáng hơn', labelNeg: 'Tối hơn', sign: 'flip' },
+  { re: 'tối|dark|u ám',
+    ascii: '(?:lam|cho|giam|hoi|qua|bi|anh|hinh) toi|toi (?:hon|lai|di|xuong|chut|mot|qua|ti|xiu|nua)|dark|^toi$',
+    act: (m) => [{ type: 'adjust', key: 'exposure', delta: -0.3 * m }], label: 'Tối hơn', labelNeg: 'Sáng hơn', sign: 'flip' },
+  { re: 'thẳng|nghiêng|lệch|xoay|chéo', act: (m) => [{ type: 'issue', id: 'tilt', on: m > 0 }], label: 'Chỉnh thẳng', labelNeg: 'Bỏ chỉnh thẳng', sign: 'neg' },
+  { re: 'cắt|bố cục|crop|khung|cân đối', act: (m) => [{ type: 'issue', id: 'composition', on: m > 0 }], label: 'Cắt bố cục', labelNeg: 'Bỏ cắt', sign: 'neg' },
+  { re: 'lưu|tải về|tải xuống|download|xuất ảnh|save', act: () => [{ type: 'save' }], label: 'Lưu ảnh', sign: 'fixed' },
+];
+
+const L = '\\p{L}\\p{N}';
+const wrap = (src) => new RegExp(`(?<![${L}])(?:${src})(?![${L}])`, 'u');
+for (const r of RULES) {
+  r.reVN = wrap(r.re);
+  r.reAS = wrap(r.ascii || stripVN(r.re));
+  if (r.noFlipWords) { r.nfVN = wrap(r.noFlipWords); r.nfAS = wrap(stripVN(r.noFlipWords)); }
+}
+const CARTOON_WORDS = { vn: new RegExp(`(?<![${L}])(?:hoạt hình|hoạt họa|vẽ)(?![${L}])`, 'gu'), as: new RegExp(`(?<![${L}])(?:hoat hinh|hoat hoa)(?![${L}])`, 'gu') };
+const W = (vn) => ({ vn: wrap(vn), as: wrap(stripVN(vn)) });
+const NEG = W('bớt|giảm|đỡ|hạ|bỏ|không|tắt|đừng|kém');
+const LESS = W('hơi|chút|chút xíu|nhẹ|một tí|tí|xíu|tí xíu|1 chút|một chút|nhẹ nhàng thôi');
+const MORE = W('nhiều|rất|hẳn|thật|cực|siêu|mạnh|hơn nữa|nữa|thật nhiều|hẳn lên');
+const COMPLAIN = W('quá|bị|dư|thừa|chói');
+const REQUEST = W('hơn|lên|lại|đi|thêm|làm|tăng|cho|nữa|chỉnh|sửa|muốn');
+const SUBJECT = W('ảnh|hình|màu|da|mặt|nền');
+
+function split(text) {
+  return text.split(/[,;.!?\n+]|\s(?:và|với|rồi|thêm nữa|sau đó|va|voi|roi|sau do)\s/u).map((s) => s.trim()).filter(Boolean);
+}
+
+export function parsePrompt(input) {
+  const raw = String(input || '').toLowerCase().normalize('NFC').replace(/\s+/g, ' ').trim();
+  const out = { actions: [], understood: [], unknown: true };
+  if (!raw) return out;
+  const hasAccent = /[^\x00-\x7f]/.test(raw);
+  const key = hasAccent ? 'vn' : 'as';
+  const clauses = split(hasAccent ? raw : stripVN(raw));
+  for (const cl of clauses) {
+    const neg = NEG[key].test(cl);
+    const clM = key === 'as' ? cl.replace(/(?:giam|bot|khu|loc|chong|bi) nhieu/g, '') : cl;
+    const mult = LESS[key].test(clM) ? 0.5 : MORE[key].test(clM) ? 1.6 : 1;
+    const complaint = COMPLAIN[key].test(cl) || (SUBJECT[key].test(cl) && !REQUEST[key].test(cl) && !neg);
+    let rest = ' ' + cl + ' ';
+    let hit = false;
+    for (const r of RULES) {
+      const re = hasAccent ? r.reVN : r.reAS;
+      const m = rest.match(re);
+      if (!m) continue;
+      let s = 1;
+      if (r.sign === 'flip') s = (neg ? -1 : 1) * (complaint ? -1 : 1);
+      else if (r.sign === 'neg') {
+        const nf = r.noFlipWords && (hasAccent ? r.nfVN : r.nfAS).test(m[0]);
+        s = neg && !nf ? -1 : 1;
+      }
+      out.actions.push(...r.act(s * mult));
+      out.understood.push((s < 0 ? r.labelNeg || r.label : r.label) + (r.sign === 'fixed' && r.only ? '' : mult < 1 ? ' (nhẹ)' : mult > 1 ? ' (mạnh)' : ''));
+      rest = rest.replace(re, ' · ');
+      hit = true;
+      if (r.only) break;
+      // "hoạt hình" đã khớp kiểu cụ thể (truyện tranh, anime…) thì không thêm kiểu "dễ thương" mặc định
+      if (r.act(1)[0].type === 'cartoon') rest = rest.replace(CARTOON_WORDS[key], ' · ');
+    }
+    if (hit) out.unknown = false;
+  }
+  // Chỉ giữ một kiểu hoạt hình (cái cuối cùng), gộp các chỉnh cùng khóa.
+  const merged = [];
+  for (const a of out.actions) {
+    if (a.type === 'cartoon') { const i = merged.findIndex((x) => x.type === 'cartoon'); if (i >= 0) merged.splice(i, 1); }
+    if (a.type === 'auto' && merged.some((x) => x.type === 'auto')) continue;
+    merged.push(a);
+  }
+  out.actions = merged;
+  out.understood = [...new Set(out.understood)];
+  return out;
+}
+
+// Nút bấm nhanh: nhãn hiển thị → câu lệnh tương ứng.
+export const CHIPS = [
+  ['✨ Tự động đẹp', 'tự động'],
+  ['☀️ Sáng hơn', 'sáng hơn'],
+  ['🌙 Tối hơn', 'tối hơn'],
+  ['🔥 Ấm hơn', 'ấm hơn'],
+  ['❄️ Mát hơn', 'mát hơn'],
+  ['🌈 Màu tươi', 'rực hơn'],
+  ['🍃 Màu dịu', 'nhạt màu'],
+  ['🧴 Mịn hơn', 'mịn hơn'],
+  ['🔍 Nét hơn', 'nét hơn'],
+  ['⚫ Đen trắng', 'đen trắng'],
+  ['🧸 Hoạt hình', 'hoạt hình dễ thương'],
+  ['💥 Truyện tranh', 'truyện tranh'],
+  ['✏️ Phác thảo', 'phác thảo'],
+  ['🎨 Màu nước', 'màu nước'],
+  ['🙂 Làm icon', 'làm icon'],
+  ['↩️ Hoàn tác', 'hoàn tác'],
+];
