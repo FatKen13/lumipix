@@ -1196,6 +1196,9 @@ const NOT_YET = [
   [/(?:^|[^\p{L}])(lật|lat anh|lộn ngược|lon nguoc|đối xứng|soi gương|mirror|flip)(?![\p{L}])/u, 'Lật ảnh (soi gương): LumiPix <b>chưa có</b>. Xoay cho thẳng thì gõ <i>chỉnh thẳng</i>.'],
   [/(?:^|[^\p{L}])(xóa|xoá|xoa|tẩy|tay|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u, 'Xóa vật thể / xóa người: LumiPix <b>chưa làm được</b> (đang có trong kế hoạch). Muốn thay cả nền thì gõ <i>đổi phông</i>, <i>xóa phông</i>, <i>tách người</i> hoặc <i>nền trắng</i>.'],
 ];
+// Phần lệnh cần AI tạo ảnh (vẽ thêm nội dung mới): báo rõ, kể cả khi phần còn lại của câu đã làm được
+const GEN_ONLY = /(?:^|[^\p{L}])(mặc(?! ?(?:định|dù|kệ|kê))|mac ao|thay áo|thay ao|thay đồ|thay do|đổi áo|doi ao|đổi đồ|doi do|quần áo|quan ao|trang phục|trang phuc|áo (?:bác sĩ|blouse|dài|vest|cưới|sơ mi)|vest|váy|vay cuoi|đội mũ|doi mu|đeo kính|deo kinh|kiểu tóc|kieu toc|đổi tóc|doi toc|nhuộm tóc|nhuom toc|râu|rau quai non)(?![\p{L}])/u;
+const GEN_MSG = 'Thay quần áo / đội mũ / đổi tóc là <b>vẽ thêm nội dung mới</b>, cần AI tạo ảnh. LumiPix hiện chỉ chỉnh và tách ảnh có sẵn, nên <b>chưa làm được</b> phần này.';
 const CHAT = {
   thanks: '😊 Ưng rồi thì bấm <b>💾 Lưu ảnh</b> để tải về. Muốn lần sau tự làm y vậy: gõ <i>lưu kiểu</i>.',
   hello: '👋 Chào bạn! Gõ điều bạn muốn, ví dụ: <i>sáng hơn chút</i>, <i>ấm hơn</i>, <i>làm đẹp</i>, <i>xóa phông</i>, <i>tách người</i>, <i>làm hoạt hình</i>.',
@@ -1288,8 +1291,10 @@ async function runPrompt(text, label) {
   if (!S.A) { toast('Mở một ảnh trước đã.'); return; }
   if (await memCommand(text)) { if (!label) $('askInput').value = ''; return; }
   const p = parsePrompt(text);
+  const gen = GEN_ONLY.test(text.toLowerCase());
   if (p.unknown) {
     const lo = text.toLowerCase();
+    if (gen) { say(GEN_MSG, 'warn'); return; }
     const ny = NOT_YET.find(([re]) => re.test(lo));
     if (ny) { say(ny[1], 'warn'); return; }
     await askAI(text);
@@ -1298,7 +1303,7 @@ async function runPrompt(text, label) {
   const chat = p.actions.find((a) => a.type === 'chat');
   if (chat) { say(CHAT[chat.kind], 'ok'); if (!label) $('askInput').value = ''; return; }
   const notes = await applyActions(p.actions);
-  say('✓ ' + (p.understood.length ? esc(p.understood.join(' · ')) + (notes.length ? ` <span class="muted">(${esc(notes.join('; '))})</span>` : '') : esc(notes.join('; ') || 'Xong')), 'ok');
+  say('✓ ' + (p.understood.length ? esc(p.understood.join(' · ')) + (notes.length ? ` <span class="muted">(${esc(notes.join('; '))})</span>` : '') : esc(notes.join('; ') || 'Xong')) + (gen ? '<br><span class="warn">⚠ ' + GEN_MSG + '</span>' : ''), 'ok');
   if (!label) $('askInput').value = '';
 }
 
