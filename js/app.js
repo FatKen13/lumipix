@@ -7,7 +7,7 @@ import { Renderer } from './renderer.js';
 import { LAYERS, buildMasks, drawOverlay } from './overlay.js';
 import * as AI from './ai.js';
 import { STYLES, CARTOON_PARAMS, autoCartoon, kmeansPalette, paletteHex, randomVariant } from './cartoon.js';
-import { segmentSubject, maskBox, unionMask } from './segment.js';
+import { segmentSubject, maskBox, unionMask, findPeople, peopleMask } from './segment.js';
 import { parsePrompt, CHIPS, stripVN } from './prompt.js';
 import * as Mem from './memory.js';
 import { BG_COLORS, personPoints, blurCanvas, refineMask, upsampleAlpha, shrinkImageData, meanLinear, matchGains, personLayer, fillBehind, composite, colorBackdrop, makeCanvas } from './background.js';
@@ -123,6 +123,7 @@ function init() {
   initAI();
   initSimple();
   initMemory();
+  initWho();
 }
 
 // ---------------------------------------------------------------- mở & phân tích ảnh
@@ -143,7 +144,7 @@ async function openFile(file) {
     renderer.setSource(bitmap, preview);
     S.manual = {}; S.strength = 1; $('strength').value = 100; $('strengthVal').textContent = '100%';
     $('drop').hidden = true; $('canvasWrap').hidden = false; $('toolbar').hidden = false;
-    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S.beauty = null; S._bm = null; S.bg = null; S.bgMask = null; S.bgMaskGeo = null; S.bgCache = {}; S.bgWantImage = false; bgShow(); S._palKey = null; S._galleryKey = null;
+    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S.beauty = null; S._bm = null; S.bg = null; S.bgMask = null; S.bgMaskWho = null; S.people = null; S.bgMaskGeo = null; S.bgCache = {}; S.bgWantImage = false; bgShow(); S._palKey = null; S._galleryKey = null;
     S.icon.points = []; S.icon.mask = null; S.icon.bgColor = null; S.icon.art = null;
     $('simpleIcon').hidden = true;
     render();
@@ -1264,14 +1265,14 @@ async function runPrompt(text, label) {
   const chat = p.actions.find((a) => a.type === 'chat');
   if (chat) { say(CHAT[chat.kind], 'ok'); if (!label) $('askInput').value = ''; return; }
   const notes = await applyActions(p.actions);
-  say('✓ ' + esc(p.understood.join(' · ')) + (notes.length ? ` <span class="muted">(${esc(notes.join('; '))})</span>` : ''), 'ok');
+  say('✓ ' + (p.understood.length ? esc(p.understood.join(' · ')) + (notes.length ? ` <span class="muted">(${esc(notes.join('; '))})</span>` : '') : esc(notes.join('; ') || 'Xong')), 'ok');
   if (!label) $('askInput').value = '';
 }
 
 async function applyActions(actions) {
   const notes = [];
   const before = snapshot();
-  let changed = false, doSave = false, doIcon = false, doBg = null;
+  let changed = false, doSave = false, doIcon = false, doBg = null, doWho = null;
   for (const a of actions) {
     if (a.type === 'undo') {
       const sn = S.history.pop();
@@ -1317,6 +1318,8 @@ async function applyActions(actions) {
       else S.beauty[a.key] = clamp(Math.round((S.beauty[a.key] || 0) + a.delta), 0, 100);
       if (BEAUTY_PARAMS[a.key].lm && !S.A.faces.length) notes.push('cần nhận diện khuôn mặt cho mục này');
       changed = true;
+    } else if (a.type === 'who') {
+      doWho = a;
     } else if (a.type === 'bg') {
       if (a.mode === 'off') { S.bgWantImage = false; S.bg = null; bgShow(); changed = true; }
       else if (a.mode === 'image') { if (S.bg && S.bg.img) doBg = a; else { bgAskImage(false); notes.push('bấm nút 📁 Chọn ảnh nền rồi chọn một ảnh phong cảnh'); } }
@@ -1328,6 +1331,33 @@ async function applyActions(actions) {
     S.history.push(before);
     if (S.history.length > 40) S.history.shift();
     syncControls();
+  }
+  if (doWho) {
+    busy(true, 'Đang tìm người trong ảnh…');
+    let P = null;
+    try { P = await getPeople(true); } finally { busy(false); }
+    if (!P) notes.push('không tìm thấy người nào trong ảnh');
+    else {
+      const n = P.people.length, cur = (S.bg && S.bg.who) || [];
+      let pick;
+      if (doWho.who === 'all') pick = null;
+      else if (doWho.who === 'left') pick = [0];
+      else if (doWho.who === 'right') pick = [n - 1];
+      else if (doWho.who === 'middle') pick = [P.people.reduce((bi, p, i) => (Math.abs(p.x - 0.5) < Math.abs(P.people[bi].x - 0.5) ? i : bi), 0)];
+      else pick = [Math.min(n, doWho.who) - 1];
+      if (typeof doWho.who === 'number' && doWho.who > n) notes.push(`ảnh chỉ có ${n} người`);
+      if (n === 1 && doWho.who !== 'all') notes.push('chỉ thấy 1 người trong ảnh');
+      if (pick && doWho.add && cur.length) pick = [...new Set([...cur, ...pick])].sort();
+      if (pick && pick.length === n) pick = null;
+      if (n > 1) notes.push(pick ? 'lấy ' + pick.map((i) => peopleName(i, n)).join(' + ') : `lấy cả ${n} người`);
+      const mode = doBg ? doBg.mode : S.bg ? S.bg.mode : 'cut';
+      const extra = doBg && doBg.color ? { color: doBg.color } : {};
+      S.history.push(before);
+      if (!S.bg) S.bg = { mode, blur: 55, color: BG_COLORS[0], img: null, scale: null, x: 0.5, y: null, match: 60 };
+      S.bg.who = pick; S.bg.scale = null; S.bg.y = null;
+      await setBg(mode === 'image' && !S.bg.img ? 'cut' : mode, extra);
+      doBg = null;
+    }
   }
   if (doBg) { S.history.push(before); await setBg(doBg.mode, doBg.color ? { color: doBg.color } : {}); }
   if (doIcon) await simpleIcon();
@@ -1480,7 +1510,7 @@ function renderBeautyTab() {
 }
 
 // ---------------------------------------------------------------- đổi phông
-const BG_FIELDS = ['mode', 'blur', 'color', 'img', 'imgName', 'scale', 'x', 'y', 'match'];
+const BG_FIELDS = ['mode', 'blur', 'color', 'img', 'imgName', 'scale', 'x', 'y', 'match', 'who'];
 function bgState() { return Object.fromEntries(BG_FIELDS.map((k) => [k, S.bg[k]])); }
 function bgDraggable() { return !!(S.bg && S.bg.mode === 'image' && S.bg.canvas && !S.showOriginal); }
 
@@ -1524,6 +1554,7 @@ function bgShow() {
   document.body.classList.toggle('bg-drag', !!(B && B.mode === 'image'));
   if (!B) { $('btnSimpleSave').textContent = '💾 Lưu ảnh'; document.body.classList.remove('bg-mode'); $('comp').hidden = true; return; }
   document.querySelectorAll('#bgModes button').forEach((b) => b.classList.toggle('active', b.dataset.mode === B.mode));
+  bgWhoShow();
   $('bgColors').hidden = B.mode !== 'color';
   $('bgBlurRow').hidden = B.mode === 'cut' || B.mode === 'color';
   document.querySelectorAll('#bgColors button').forEach((b) => b.classList.toggle('active', b.dataset.c === B.color));
@@ -1552,17 +1583,41 @@ async function setBg(mode, extra = {}) {
   await bgCompose();
 }
 
+const whoKey = () => JSON.stringify(S.bg && S.bg.who ? S.bg.who : null);
+
+// Danh sách người trong ảnh (trái → phải). Chỉ tin khi ảnh có khuôn mặt, hoặc người dùng chỉ rõ người cần lấy.
+async function getPeople(force) {
+  if (!S.people) {
+    try { S.people = await findPeople(S.big, S.A.faces, (t) => busy(true, t)); }
+    catch (e) { console.warn('People', e); S.people = { people: [], failed: true }; }
+  }
+  return S.people.people.length && (force || S.A.faces.length) ? S.people : null;
+}
+
 async function ensurePersonMask() {
-  if (S.bgMask) return true;
+  if (S.bgMask && S.bgMaskWho === whoKey()) return true;
   busy(true, 'Đang tách người khỏi nền…');
   try {
     await nextFrame();
+    const who = S.bg && S.bg.who;
+    const P = await getPeople(!!who);
+    if (P) {
+      const which = who ? who.filter((i) => i < P.people.length) : P.people.map((_, i) => i);
+      const m = await peopleMask(S.big, P, which.length ? which : [0], (t) => busy(true, t));
+      const b = m && maskBox(m);
+      if (b) {
+        S.bgMask = m; S.bgBox = b; S.bgMaskGeo = null; S.bgCache.pKey = null; S.bgMaskWho = whoKey();
+        bgWhoShow();
+        return true;
+      }
+    }
     let pts = personPoints(S.A);
     if (!pts.length) pts = autoIconPoints();
     const m = await segmentSubject(S.big, pts, (t) => busy(true, t));
     const b = maskBox(m);
     if (!b) { toast('Không tách được người/chủ thể trong ảnh này.'); return false; }
-    S.bgMask = m; S.bgBox = b; S.bgMaskGeo = null;
+    S.bgMask = m; S.bgBox = b; S.bgMaskGeo = null; S.bgCache.pKey = null; S.bgMaskWho = whoKey();
+    bgWhoShow();
     if (!S.A.faces.length) toast('Không thấy người: đã tách vật chính giữa ảnh. Nếu thiếu phần nào, bấm "Thiếu một phần?" rồi chạm vào chỗ đó.', 7000);
     if (m.note) toast(m.note, 6000);
     return true;
@@ -1666,7 +1721,8 @@ async function bgBuild(maxSide, fast = false) {
 }
 
 async function bgCompose() {
-  if (!S.bg || !S.bgMask) return;
+  if (!S.bg) return;
+  if (!S.bgMask || S.bgMaskWho !== whoKey()) { if (!(await ensurePersonMask())) return; }
   if (S.bg.mode === 'image' && !S.bg.img) return;
   const v = $('viewer'), dpr = Math.min(window.devicePixelRatio || 1, 2);
   const side = Math.min(1600, Math.round(Math.max(v.clientWidth, v.clientHeight) * dpr));
@@ -1740,7 +1796,7 @@ function memState() {
     manual: JSON.parse(JSON.stringify(S.manual)),
     cartoon: plainCartoon(S.cartoon),
     beauty: plainBeauty(S.beauty), sel: S.beauty ? S.beauty.sel : null,
-    bg: S.bg && S.bg.mode !== 'image' ? { mode: S.bg.mode, blur: S.bg.blur, color: S.bg.color } : null,
+    bg: S.bg && S.bg.mode !== 'image' ? { mode: S.bg.mode, blur: S.bg.blur, color: S.bg.color, who: S.bg.who || null } : null,
   };
 }
 // Áp một trạng thái (đã lưu của ảnh này, hoặc một "kiểu"). Kiểu: không đụng xoay/cắt và cân bằng trắng riêng của ảnh.
@@ -1764,7 +1820,7 @@ function memOnOpen(bmp) {
   const saved = Mem.loadEdit(S.fp);
   if (saved) {
     memApply(saved, false);
-    if (saved.bg) setTimeout(() => setBg(saved.bg.mode, { blur: saved.bg.blur, color: saved.bg.color }), 0);
+    if (saved.bg) setTimeout(() => setBg(saved.bg.mode, { blur: saved.bg.blur, color: saved.bg.color, who: saved.bg.who || null }), 0);
     note = '✓ Đã mở lại chỉnh sửa lần trước của ảnh này. <span class="muted">Gõ <i>tự động</i> để làm lại từ đầu.</span>';
   } else if (Mem.learnEnabled()) {
     const h = Mem.habitsFor(memGroup());
@@ -1910,4 +1966,40 @@ function cropToAlpha(c) {
   const o = makeCanvas(x1 - x0 + 1, y1 - y0 + 1);
   o.getContext('2d').drawImage(c, -x0, -y0);
   return o;
+}
+
+// ---------------------------------------------------------------- chọn người (trái → phải)
+function peopleName(i, n) {
+  if (n === 2) return i === 0 ? 'người bên trái' : 'người bên phải';
+  if (n === 3) return ['người bên trái', 'người ở giữa', 'người bên phải'][i];
+  return 'người ' + (i + 1);
+}
+function bgWhoShow() {
+  const box = $('bgWho');
+  const P = S.people && S.people.people.length > 1 && (S.A.faces.length || (S.bg && S.bg.who)) ? S.people.people : null;
+  box.hidden = !S.bg || !P;
+  if (box.hidden) return;
+  const n = P.length, who = S.bg.who;
+  box.innerHTML = '<span class="muted small">Lấy ai:</span>' +
+    `<button type="button" data-who="all" class="${!who ? 'active' : ''}">Tất cả</button>` +
+    P.map((_, i) => `<button type="button" data-who="${i}" class="${!who || who.includes(i) ? (who ? 'active' : '') : ''}">${esc(peopleName(i, n).replace(/^người /, '').replace(/^bên /, '').replace(/^ở /, '').replace(/^\w/, (c) => c.toUpperCase()))}</button>`).join('');
+}
+function initWho() {
+  $('bgWho').addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b || !S.bg || !S.people) return;
+    const n = S.people.people.length;
+    S.history.push(snapshot());
+    if (b.dataset.who === 'all') S.bg.who = null;
+    else {
+      const i = +b.dataset.who;
+      let cur = S.bg.who ? [...S.bg.who] : [];
+      cur = cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i].sort();
+      S.bg.who = !cur.length || cur.length === n ? null : cur;
+    }
+    S.bg.scale = null; S.bg.y = null;
+    bgWhoShow();
+    memSaveSoon();
+    await bgCompose();
+    say('✓ ' + (S.bg.who ? 'Lấy ' + S.bg.who.map((i) => peopleName(i, n)).join(' + ') : `Lấy cả ${n} người`) + '.', 'ok');
+  });
 }

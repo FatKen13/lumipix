@@ -15,6 +15,14 @@ function lipColorOf(m) { const w = m && (m[1] || m[2]); return w ? LIPS[stripVN(
 const BGC = { trang: '#ffffff', den: '#15181d', xam: '#8a9099', 'xanh la': '#a9cdb0', xanh: '#9db8dc', hong: '#f6d9de', kem: '#f4f1ec', be: '#efe4d2' };
 function bgColorOf(m) { const w = m && m[1]; return w ? BGC[stripVN(w)] || '#ffffff' : '#ffffff'; }
 
+const WHO_N = { nhat: 1, dau: 1, '1': 1, hai: 2, '2': 2, ba: 3, '3': 3, bon: 4, '4': 4 };
+function whoOf(g) {
+  if (!g) return 'all';
+  const side = g[1] && stripVN(g[1]), nth = g[2] && stripVN(g[2]);
+  if (side) return side === 'trai' ? 'left' : side === 'phai' ? 'right' : 'middle';
+  if (nth) return nth === 'cuoi' ? 'right' : WHO_N[nth] || 1;
+  return 'all';
+}
 export const stripVN = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 
 // Từ khóa viết có dấu; bản không dấu được sinh tự động. ascii: mẫu riêng khi người dùng gõ không dấu
@@ -30,6 +38,8 @@ const RULES = [
   { re: 'tắt hoạt hình|bỏ hoạt hình|tắt hoạt họa|bỏ hoạt họa|ảnh thật|bỏ vẽ|tắt vẽ', act: () => [{ type: 'cartoon', style: 'none' }], label: 'Tắt hoạt hình', sign: 'fixed' },
   { re: 'bỏ đổi phông|tắt đổi phông|nền cũ|phông cũ|nền gốc|phông gốc|giữ nền', act: () => [{ type: 'bg', mode: 'off' }], label: 'Bỏ đổi phông', sign: 'fixed', only: true },
   { re: 'xóa phông|xoá phông|(?:làm )?mờ (?:hậu cảnh|phía sau|đằng sau|background|cảnh sau)|blur (?:nền|phông)|làm mờ phông|mờ phông|phông mờ|làm mờ nền|mờ nền|nền mờ|bokeh|chụp chân dung', act: () => [{ type: 'bg', mode: 'blur' }], label: 'Làm mờ phông', sign: 'fixed' },
+  { re: '(?:bên|phía|ở|đứng) (trái|phải|giữa)|(?:cả hai|cả 2|hai|2|cả ba|cả 3|tất cả|mọi|cả nhóm)(?: (?:mọi|cái))? người|mọi người|cả nhóm|người (?:thứ )?(nhất|đầu|hai|ba|bốn|1|2|3|4|cuối)',
+    act: (m, g) => [{ type: 'who', who: whoOf(g), add: !!(g && g.input && /(?:^|[^\p{L}])(?:thêm|them|cả|ca)(?![\p{L}])/u.test(g.input)) }], label: '', sign: 'fixed' },
   { re: 'tách (?:người|chủ thể|vật|hình người|riêng người|ra)|cắt (?:người|chủ thể|lấy người)|lấy (?:người|riêng người)|tách khỏi (?:nền|hình|ảnh|phông)|xóa nền|xoá nền|bỏ nền|tách nền|nền trong suốt|trong suốt|png|cắt ghép',
     act: () => [{ type: 'bg', mode: 'cut' }], label: 'Tách người (nền trong suốt)', sign: 'fixed' },
   { re: '(?:phông|nền|phong nền)(?: (?:sang|thành|qua|là))?(?: màu)? (trắng|đen|xám|xanh lá|xanh|hồng|kem|be)',
@@ -198,7 +208,7 @@ export function parsePrompt(input) {
     merged.push(a);
   }
   out.actions = merged;
-  out.understood = [...new Set(out.understood)];
+  out.understood = [...new Set(out.understood)].filter(Boolean);
   return out;
 }
 
