@@ -578,6 +578,7 @@ const FS_BEAUTY = COMMON + BEAUTY_COMMON + `
 uniform sampler2D u_src; uniform sampler2D u_sm;
 uniform float u_skin, u_bright, u_eyes, u_teeth, u_lips, u_blush, u_under, u_brows;
 uniform vec3 u_lip; // (a, b, tự nhiên?)
+uniform float u_lipL; // độ sáng son (OKLab L), 0 = giữ
 void main(){
   vec2 tp = fragPx(); ivec2 p = ivec2(tp);
   vec3 c = texelFetch(u_src, p, 0).rgb;
@@ -591,13 +592,13 @@ void main(){
   float d = L0.x - Ls.x;                       // chi tiết (lỗ chân lông, mụn, nếp)
   float sk = a.r * mix(0.35, 1.0, skinMask(c));
   // Da: giữ một phần chi tiết để không bị "nhựa"; đốm tối (mụn, thâm) bị xóa mạnh hơn.
-  float keep = mix(0.6, 0.22, u_skin);
+  float keep = mix(0.5, 0.1, u_skin);
   if (d < 0.0) keep *= mix(1.0, 0.35, smoothstep(0.012, 0.05, -d));
-  float k = sk * smoothstep(0.0, 0.25, u_skin) ;
+  float k = sk * smoothstep(0.0, 0.2, u_skin);
   L.x = mix(L0.x, Ls.x + d * keep, k);
   L.yz = mix(L0.yz, Ls.yz, k * 0.85 * u_skin);
   float roll = 1.0 - smoothstep(0.78, 0.96, L.x);
-  L.x += (u_bright * 0.055 * sk + u_under * 0.07 * b.r) * roll;
+  L.x += (u_bright * 0.07 * sk + u_under * 0.08 * b.r) * roll;
   L.yz *= 1.0 - 0.3 * u_under * b.r;
   // Mắt: tăng tương phản cục bộ, làm trắng lòng trắng (bớt đỏ)
   float e = a.g * u_eyes;
@@ -616,13 +617,14 @@ void main(){
   if (lp > 0.001){
     float C = length(L.yz);
     vec2 tgt = u_lip.z > 0.5 ? normalize(L.yz + vec2(1e-4)) * max(C * 1.35, 0.09) : u_lip.xy;
-    L.yz = mix(L.yz, tgt, lp * (u_lip.z > 0.5 ? 0.8 : 0.55));
-    if (u_lip.z < 0.5) L.x -= lp * 0.03;
+    L.yz = mix(L.yz, tgt, min(1.0, lp * (u_lip.z > 0.5 ? 0.95 : 0.9)));
+    // son màu: kéo độ sáng về độ sáng của màu son (giữ vân môi qua phần chi tiết d)
+    if (u_lip.z < 0.5 && u_lipL > 0.0) L.x = mix(L.x, u_lipL + d, min(1.0, lp * 0.75));
   }
   // Má hồng (chỉ trên da)
   float bl = b.g * u_blush * sk;
-  L.yz += vec2(0.05, 0.012) * bl;
-  L.x -= 0.012 * bl;
+  L.yz += vec2(0.085, 0.02) * bl;
+  L.x -= 0.015 * bl;
   o = vec4(l2s(clamp(bLin(L), 0.0, 1.0)), 1.0);
 }`;
 
@@ -782,6 +784,7 @@ export class Renderer {
     for (const k of ['skin', 'bright', 'eyes', 'teeth', 'lips', 'blush', 'under', 'brows']) gl.uniform1f(pb.loc['u_' + k], this.beauty.noLm && !['skin', 'bright'].includes(k) ? 0 : f(k));
     const lc = b.lipLab || null;
     gl.uniform3f(pb.loc.u_lip, lc ? lc[0] : 0, lc ? lc[1] : 0, lc ? 0 : 1);
+    gl.uniform1f(pb.loc.u_lipL, lc && lc[2] ? lc[2] : 0);
     this._draw(pb, final, tw, th, flip);
   }
 

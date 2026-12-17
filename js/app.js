@@ -1197,7 +1197,7 @@ const NOT_YET = [
   [/(?:^|[^\p{L}])(xóa|xoá|xoa|tẩy|tay|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u, 'Xóa vật thể / xóa người: LumiPix <b>chưa làm được</b> (đang có trong kế hoạch). Muốn thay cả nền thì gõ <i>đổi phông</i>, <i>xóa phông</i>, <i>tách người</i> hoặc <i>nền trắng</i>.'],
 ];
 const CHAT = {
-  thanks: '😊 Ưng rồi thì bấm <b>💾 Lưu ảnh</b> để tải về. Muốn lần sau tự làm y vậy: bấm <b>＋ Lưu kiểu này</b>.',
+  thanks: '😊 Ưng rồi thì bấm <b>💾 Lưu ảnh</b> để tải về. Muốn lần sau tự làm y vậy: gõ <i>lưu kiểu</i>.',
   hello: '👋 Chào bạn! Gõ điều bạn muốn, ví dụ: <i>sáng hơn chút</i>, <i>ấm hơn</i>, <i>làm đẹp</i>, <i>xóa phông</i>, <i>tách người</i>, <i>làm hoạt hình</i>.',
   help: 'LumiPix hiểu các câu như: <i>sáng/tối hơn, ấm/mát hơn, màu tươi/dịu, nét hơn, giảm nhiễu, chỉnh thẳng, cắt bố cục</i> · <i>làm đẹp, mịn da, son đỏ, má hồng, trắng răng, bớt quầng thâm</i> · <i>xóa phông, nền trắng, tách người, đổi phông</i> · <i>hoạt hình, truyện tranh, màu nước, phác thảo, đen trắng, vintage</i> · <i>làm icon, hoàn tác, ảnh gốc, lưu ảnh, lưu kiểu …</i>. Gõ nhiều ý một lúc cũng được: <i>sáng hơn, ấm hơn và mịn da</i>.',
 };
@@ -1206,8 +1206,20 @@ function initSimple() {
   const advanced = localStorage.getItem('lumipix.mode') === 'advanced';
   setMode(advanced);
   $('btnMode').addEventListener('click', () => setMode(document.body.classList.contains('simple')));
-  $('chips').innerHTML = CHIPS.map(([l, cmd]) => `<button class="chip" type="button" data-cmd="${esc(cmd)}" disabled>${esc(l)}</button>`).join('');
-  $('chips').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (b) runPrompt(b.dataset.cmd, b.textContent); });
+  renderChips(false);
+  $('chips').addEventListener('click', (e) => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    if (b.dataset.more) { $('chips').classList.toggle('show-more'); b.textContent = $('chips').classList.contains('show-more') ? 'Bớt ▴' : 'Thêm… ▾'; return; }
+    runPrompt(b.dataset.cmd, b.textContent);
+  });
+  $('simpleLips').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || !S.beauty) return;
+    S.history.push(snapshot());
+    S.beauty.lipColor = b.dataset.lip;
+    if ((S.beauty.lips || 0) < 40) S.beauty.lips = 60;
+    syncControls();
+    say(`✓ Son ${esc(LIP_COLORS[b.dataset.lip].label.toLowerCase())}.`, 'ok');
+  });
   $('askForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const t = $('askInput').value.trim();
@@ -1228,7 +1240,27 @@ function setMode(advanced) {
   if (S.bitmap) requestAnimationFrame(render);
 }
 
+// Nút nhanh theo loại ảnh: ảnh có người hiện nút làm đẹp; các nút khác gom vào "Thêm…".
+function renderChips(portrait) {
+  const kind = portrait ? 'p' : 'g';
+  const main = CHIPS.filter((c) => c[2].includes(kind));
+  const mainCmd = new Set(main.map((c) => c[1]));
+  const seen = new Set();
+  const extra = CHIPS.filter((c) => !mainCmd.has(c[1]) && !seen.has(c[1]) && seen.add(c[1]));
+  const btn = ([l, cmd], cls) => `<button class="chip${cls}" type="button" data-cmd="${esc(cmd)}"${S.A ? '' : ' disabled'}>${esc(l)}</button>`;
+  $('chips').classList.remove('show-more');
+  $('chips').innerHTML = main.map((c) => btn(c, '')).join('') + `<button class="chip ghost" type="button" data-more="1"${S.A ? '' : ' disabled'}>Thêm… ▾</button>` + extra.map((c) => btn(c, ' extra')).join('');
+}
+function renderSimpleLips() {
+  const on = !!(S.beauty && S.beauty.lips > 0 && S.A && S.A.faces.length);
+  $('simpleLips').hidden = !on;
+  if (!on) return;
+  $('simpleLips').innerHTML = '<span class="muted small">Màu son:</span>' + Object.entries(LIP_COLORS).map(([k, v]) => `<button type="button" data-lip="${k}" title="${v.label}" class="${S.beauty.lipColor === k ? 'active' : ''}" style="background:${v.css}"></button>`).join('');
+}
+
 function simpleReady(memNote) {
+  renderChips(!!(S.A && S.A.faces.length));
+  renderSimpleLips();
   for (const el of [$('askInput'), $('askBtn'), $('btnSimpleSave'), $('btnSimpleHold'), $('btnStyleSave'), ...document.querySelectorAll('.chip')]) el.disabled = false;
   if (memNote) { say(memNote, 'ok'); return; }
   const n = S.issues.filter((i) => i.enabled).length;
@@ -1245,6 +1277,7 @@ function restore(sn) {
   S.strength = sn.strength; S.manual = sn.manual; S.cartoon = sn.cartoon; S.beauty = sn.beauty; S.bg = sn.bg ? { ...sn.bg } : null; bgShow();
 }
 function syncControls() {
+  renderSimpleLips();
   $('strength').value = Math.round(S.strength * 100); $('strengthVal').textContent = Math.round(S.strength * 100) + '%';
   renderCartoonTab();
   renderBeautyTab();
@@ -1307,15 +1340,34 @@ async function applyActions(actions) {
       if (S.cartoon && S.cartoon.mode !== 'sketch' && S.manual.saturation <= -100) { S.manual.saturation = 0; notes.push('đã bỏ đen trắng để có màu'); }
     } else if (a.type === 'beautyPreset') {
       if (a.preset === 'off') S.beauty = null;
-      else { S.beauty = { ...autoBeauty(S.A, a.preset), lipColor: (S.beauty && S.beauty.lipColor) || 'natural', sel: (S.beauty && S.beauty.sel) || beautySel(), preset: a.preset }; }
+      else {
+        const nb = { ...autoBeauty(S.A, a.preset), lipColor: (S.beauty && S.beauty.lipColor) || 'natural', sel: (S.beauty && S.beauty.sel) || beautySel(), preset: a.preset };
+        // giữ những mục bạn đã chỉnh mạnh hơn (VD đã tô son rồi mới bấm Làm đẹp)
+        if (S.beauty) for (const k of Object.keys(BEAUTY_ZERO)) nb[k] = Math.max(nb[k] || 0, S.beauty[k] || 0);
+        S.beauty = nb;
+      }
       if (a.preset !== 'off' && !S.A.faces.length) notes.push(window.claude ? 'bản trên claude.ai chưa có model khuôn mặt: chỉ làm mịn & sáng da theo màu da' : 'không thấy khuôn mặt: chỉ làm mịn & sáng da theo màu da');
+      changed = true;
+    } else if (a.type === 'smooth') {
+      // "làm mịn": ảnh có người → mịn da; không có → giảm nhiễu
+      if (S.A.faces.length && a.delta > 0) {
+        if (!S.beauty) S.beauty = { ...BEAUTY_ZERO, lipColor: 'natural', sel: beautySel() };
+        const cur = S.beauty.skin || 0;
+        S.beauty.skin = clamp(cur < 35 ? 60 : cur + 15, 0, 100);
+        notes.push('mịn da');
+      } else if (S.A.faces.length) { if (S.beauty) S.beauty.skin = Math.max(0, (S.beauty.skin || 0) - 20); }
+      else S.manual.denoise = clamp((S.manual.denoise || 0) + a.delta, PARAMS.denoise.min, PARAMS.denoise.max);
       changed = true;
     } else if (a.type === 'beauty') {
       if (!S.beauty) S.beauty = { ...BEAUTY_ZERO, lipColor: 'natural', sel: beautySel() };
       if (a.color) S.beauty.lipColor = a.color;
-      // chọn màu son: giữ mức đang có (tối thiểu 50), không cộng dồn
-      if (a.key === 'lips' && a.color && a.delta > 0) S.beauty.lips = Math.max(S.beauty.lips || 0, 50);
-      else S.beauty[a.key] = clamp(Math.round((S.beauty[a.key] || 0) + a.delta), 0, 100);
+      // "tô son" không nói màu: dùng son hồng (son "tự nhiên" gần như không thấy)
+      if (a.key === 'lips' && a.delta > 0 && !a.color && (!S.beauty.lipColor || S.beauty.lipColor === 'natural')) S.beauty.lipColor = 'rose';
+      const cur = S.beauty[a.key] || 0;
+      // lần đầu bật một mục: vào thẳng mức nhìn thấy rõ; lần sau mới cộng thêm
+      if (a.key === 'lips' && a.color && a.delta > 0 && cur >= 50) S.beauty.lips = cur;
+      else if (a.delta > 0 && cur < 35) S.beauty[a.key] = clamp(Math.round(Math.max(a.delta * 1.6, 40)), 0, 100);
+      else S.beauty[a.key] = clamp(Math.round(cur + a.delta), 0, 100);
       if (BEAUTY_PARAMS[a.key].lm && !S.A.faces.length) notes.push('cần nhận diện khuôn mặt cho mục này');
       changed = true;
     } else if (a.type === 'who') {
@@ -1934,6 +1986,7 @@ function initMemory() {
 function renderMemory() {
   const presets = Mem.loadPresets();
   $('myStyles').innerHTML = presets.map((p) => `<span class="style-chip"><button type="button" class="chip" data-style="${esc(p.name)}"${S.A ? '' : ' disabled'}>⭐ ${esc(p.name)}</button><button type="button" class="x" data-del="${esc(p.name)}" title="Xóa kiểu này" aria-label="Xóa kiểu ${esc(p.name)}">×</button></span>`).join('');
+  $('myStylesRow').hidden = !presets.length;
   const on = Mem.learnEnabled();
   $('memLearn').checked = on;
   const H = Mem.habitSummary();

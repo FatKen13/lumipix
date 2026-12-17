@@ -54,11 +54,8 @@
         <button class="btn primary" id="askBtn" type="submit" disabled>Sửa</button>
       </form>
       <div class="chips" id="chips"></div>
-      <div class="my-styles"><span id="myStyles"></span><button class="chip ghost" id="btnStyleSave" type="button" disabled title="Lưu bộ chỉnh hiện tại thành một nút để dùng lại cho ảnh khác">＋ Lưu kiểu này</button></div>
-      <form class="ask style-form" id="styleForm" hidden autocomplete="off">
-        <input id="styleName" type="text" maxlength="24" aria-label="Tên kiểu">
-        <button class="btn primary" type="submit">Lưu</button>
-      </form>
+      <div class="swatches lip simple-lips" id="simpleLips" hidden></div>
+      <div class="my-styles" id="myStylesRow"><span id="myStyles"></span></div>
       <div class="said" id="said" aria-live="polite"><span class="muted">Mở ảnh là LumiPix tự sửa ngay. Muốn khác thì gõ hoặc bấm nút ở trên.</span></div>
       <div class="bg-card" id="bgCard" hidden>
         <div class="row"><b>Đổi phông</b><button class="linkbtn" id="btnBgOff" type="button">Bỏ đổi phông</button></div>
@@ -95,6 +92,11 @@
       <details class="mem-box" id="memBox">
         <summary>🧠 Bộ nhớ &amp; thói quen</summary>
         <p class="muted small">Mọi thứ chỉ lưu trong trình duyệt này, không gửi đi đâu. Mở lại đúng ảnh cũ là thấy chỉnh sửa lần trước. Mỗi lần bạn bấm Lưu ảnh, LumiPix ghi lại bạn chỉnh thêm gì; từ lần lưu thứ 3 sẽ tự áp sẵn cho ảnh mới cùng loại.</p>
+        <div class="row-btns"><button class="btn" id="btnStyleSave" type="button" disabled title="Lưu bộ chỉnh hiện tại thành một nút để dùng lại cho ảnh khác">⭐ Lưu kiểu đang chỉnh</button></div>
+        <form class="ask style-form" id="styleForm" hidden autocomplete="off">
+          <input id="styleName" type="text" maxlength="24" aria-label="Tên kiểu">
+          <button class="btn primary" type="submit">Lưu</button>
+        </form>
         <label class="check"><input type="checkbox" id="memLearn"> Tự học thói quen của tôi</label>
         <ul class="small" id="memHabits"></ul>
         <div class="row-btns">

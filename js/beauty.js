@@ -16,18 +16,18 @@ export const BEAUTY_PARAMS = {
 // Màu son (OKLab a, b). null = tự nhiên: tăng sắc màu môi sẵn có.
 export const LIP_COLORS = {
   natural: { label: 'Tự nhiên', lab: null, css: 'linear-gradient(135deg,#c9737a,#e8a3a0)' },
-  rose: { label: 'Hồng', lab: [0.13, 0.015], css: '#d4607a' },
-  coral: { label: 'Cam san hô', lab: [0.11, 0.07], css: '#e3735e' },
-  red: { label: 'Đỏ', lab: [0.17, 0.075], css: '#c0262d' },
-  berry: { label: 'Mận', lab: [0.13, -0.01], css: '#8e2f55' },
-  nude: { label: 'Nude', lab: [0.06, 0.045], css: '#b98073' },
+  rose: { label: 'Hồng', lab: [0.17, 0.025, 0.58], css: '#d4607a' },
+  coral: { label: 'Cam san hô', lab: [0.13, 0.075, 0.66], css: '#e3735e' },
+  red: { label: 'Đỏ', lab: [0.19, 0.09, 0.5], css: '#c0262d' },
+  berry: { label: 'Mận', lab: [0.14, -0.005, 0.44], css: '#8e2f55' },
+  nude: { label: 'Nude', lab: [0.095, 0.055, 0.6], css: '#b98073' },
 };
 
 // Mức "tự nhiên" khi bấm Làm đẹp nhanh.
 export const BEAUTY_PRESETS = {
-  natural: { skin: 45, bright: 15, under: 35, eyes: 30, brows: 15, teeth: 35, lips: 0, blush: 0 },
-  soft: { skin: 65, bright: 25, under: 45, eyes: 35, brows: 20, teeth: 45, lips: 30, blush: 25 },
-  makeup: { skin: 60, bright: 20, under: 45, eyes: 45, brows: 35, teeth: 45, lips: 60, blush: 40 },
+  natural: { skin: 60, bright: 30, under: 50, eyes: 40, brows: 20, teeth: 45, lips: 35, blush: 20 },
+  soft: { skin: 75, bright: 40, under: 60, eyes: 45, brows: 25, teeth: 55, lips: 50, blush: 40 },
+  makeup: { skin: 70, bright: 35, under: 60, eyes: 55, brows: 40, teeth: 55, lips: 75, blush: 55 },
 };
 export const BEAUTY_ZERO = { skin: 0, bright: 0, under: 0, eyes: 0, brows: 0, teeth: 0, lips: 0, blush: 0 };
 
