@@ -180,7 +180,8 @@ const PROMPT_SYSTEM = 'Bạn dịch yêu cầu chỉnh ảnh (tiếng Việt, c�
   '"dieu_chinh" là phần CỘNG THÊM vào chỉnh hiện tại (0 = không đổi), mức vừa phải: thay đổi rõ nhưng tự nhiên ' +
   '(ví dụ "sáng hơn" ≈ exposure 0.3; "ấm hơn" ≈ temperature 15). hoat_hinh: kiểu vẽ lại ảnh (cute = dễ thương, comic = truyện tranh, ' +
   'watercolor = màu nước, flat = màu phẳng, sketch = phác thảo bút chì), "giu_nguyen" nếu không nhắc tới. ' +
-  'LumiPix KHÔNG làm được: xóa/thêm vật thể, đổi phông nền, ghép ảnh, thay đổi khuôn mặt/dáng người. Khi đó hieu_duoc=false và giải thích ngắn.';
+  'LumiPix KHÔNG làm được: xóa/thêm vật thể, thay đổi khuôn mặt/dáng người. Khi đó hieu_duoc=false và giải thích ngắn. ' +
+  'Làm đẹp da/mắt/môi và đổi phông thì có lệnh riêng: nếu người dùng muốn vậy, hieu_duoc=false và tra_loi gợi ý gõ "làm đẹp" hoặc "đổi phông".';
 
 // Phân tích thành actions giống parsePrompt.
 export function aiResultToActions(res) {

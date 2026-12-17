@@ -1183,7 +1183,7 @@ init();
 window.LumiPix = { state: S, get renderer() { return renderer; } };
 
 // ---------------------------------------------------------------- chế độ đơn giản
-const UNSUPPORTED = /(?<![\p{L}])(xóa|xoá|xoa|tẩy|tay vat|phông|phong nen|đổi nền|doi nen|ghép|ghep|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u;
+const UNSUPPORTED = /(?<![\p{L}])(xóa|xoá|xoa|tẩy|tay vat|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u;
 
 function initSimple() {
   const advanced = localStorage.getItem('lumipix.mode') === 'advanced';
@@ -1238,7 +1238,7 @@ async function runPrompt(text, label) {
   const p = parsePrompt(text);
   if (p.unknown) {
     if (UNSUPPORTED.test(text.toLowerCase())) {
-      say('Xóa vật thể, đổi phông nền, ghép ảnh: LumiPix <b>chưa làm được</b> (đang có trong kế hoạch). Thử: sáng hơn, ấm hơn, mịn da, hoạt hình…', 'warn');
+      say('Xóa vật thể / xóa người: LumiPix <b>chưa làm được</b> (đang có trong kế hoạch). Muốn thay cả nền thì gõ <i>đổi phông</i>, <i>xóa phông</i> hoặc <i>nền trắng</i>.', 'warn');
       return;
     }
     await askAI(text);
