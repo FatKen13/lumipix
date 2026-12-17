@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Chỉ cho phép tải mã từ chính ứng dụng; mạng chỉ tới API AI khi người dùng tự bật. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://api.anthropic.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>LumiPix</title>
+<meta name="claude:search" content="LumiPix là ứng dụng chỉnh ảnh trên trình duyệt bằng tiếng Việt. Người dùng mở một bức ảnh, xem điểm chấm từng mặt, danh sách lỗi kèm cách sửa, histogram, bảng màu và lớp phủ phân tích, rồi lưu ảnh đã sửa hoặc xuất công thức JSON. Giao diện tối kiểu phần mềm chỉnh ảnh, có nhận diện khuôn mặt và mục chi phí AI.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">◐</span> LumiPix <small>v0.2</small></div>
+  <div class="actions">
+    <label class="btn primary">Mở ảnh<input id="fileInput" type="file" accept="image/*" hidden></label>
+    <button class="btn" id="btnExportJson" disabled>Xuất JSON</button>
+    <label class="btn" id="lblApplyJson">Áp JSON<input id="jsonInput" type="file" accept="application/json,.json" hidden></label>
+    <button class="btn accent" id="btnSave" disabled>Lưu ảnh</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage">
+    <div class="viewer" id="viewer">
+      <div class="drop" id="drop">
+        <div class="drop-inner">
+          <div class="drop-icon">🖼️</div>
+          <p><b>Kéo thả ảnh vào đây</b>, dán (Ctrl+V) hoặc bấm <b>Mở ảnh</b></p>
+          <p class="muted">Ảnh được xử lý ngay trên máy bạn, không tải lên đâu cả.</p>
+          <button class="btn" id="btnSample">Dùng ảnh mẫu</button>
+        </div>
+      </div>
+      <div class="canvas-wrap" id="canvasWrap" hidden>
+        <canvas id="view"></canvas>
+        <canvas id="overlay"></canvas>
+        <div class="badge" id="badge" hidden>ẢNH GỐC</div>
+      </div>
+      <div class="busy" id="busy" hidden><div class="spinner"></div><span id="busyText">Đang xử lý…</span></div>
+    </div>
+    <div class="toolbar" id="toolbar" hidden>
+      <button class="btn" id="btnHold" title="Giữ chuột/ngón tay (hoặc phím \) để xem ảnh gốc">👁 Giữ để xem gốc</button>
+      <label class="switch"><input type="checkbox" id="chkAnalysis"> <span>Chế độ xem phân tích</span></label>
+      <div class="layers" id="layers" hidden></div>
+    </div>
+  </section>
+
+  <aside class="panel" id="panel">
+    <nav class="tabs">
+      <button class="tab active" data-tab="overview">Tổng quan</button>
+      <button class="tab" data-tab="analysis">Phân tích</button>
+      <button class="tab" data-tab="adjust">Tinh chỉnh</button>
+      <button class="tab" data-tab="cartoon">Hoạt hình</button>
+      <button class="tab" data-tab="icon">Icon</button>
+      <button class="tab" data-tab="ai">AI &amp; Chi phí</button>
+    </nav>
+
+    <div class="tabpane active" id="tab-overview">
+      <div class="empty muted" id="emptyNote">Mở một ảnh để bắt đầu.</div>
+      <div id="overview" hidden>
+        <div class="scorecard">
+          <div class="score-ring" id="scoreRing"><span id="scoreTotal">–</span></div>
+          <div class="score-meta">
+            <div class="grade" id="scoreGrade"></div>
+            <div class="muted" id="sceneLine"></div>
+            <div class="after" id="afterLine"></div>
+          </div>
+        </div>
+        <div class="aspects" id="aspects"></div>
+        <div class="strength">
+          <div class="row"><b>Mức độ</b><span id="strengthVal">100%</span></div>
+          <input type="range" id="strength" min="0" max="150" value="100" step="5">
+          <div class="muted small">Áp dụng cho sáng &amp; màu. Xoay/cắt bật tắt theo từng mục.</div>
+        </div>
+        <h3>Lỗi phát hiện &amp; cách sửa</h3>
+        <div class="issues" id="issues"></div>
+      </div>
+    </div>
+
+    <div class="tabpane" id="tab-analysis">
+      <div id="analysisBody" class="muted">Chưa có dữ liệu.</div>
+    </div>
+
+    <div class="tabpane" id="tab-adjust">
+      <p class="muted small">Chỉnh tay được cộng thêm lên công thức tự động. Nhấp đúp vào thanh trượt để đưa về 0.</p>
+      <div id="sliders"></div>
+      <div class="row gap">
+        <button class="btn" id="btnResetManual">Đặt lại chỉnh tay</button>
+      </div>
+    </div>
+
+    <div class="tabpane" id="tab-cartoon">
+      <p class="muted small">Chưa biết thích kiểu nào? Nhìn các ảnh thử bên dưới (dựng từ chính ảnh của bạn) rồi bấm chọn. Thông số tự chọn theo phân tích ảnh; bấm "Thử biến thể" để xem các phiên bản khác của cùng kiểu.</p>
+      <div class="styles" id="cartoonStyles"></div>
+      <div id="cartoonBody" hidden>
+        <div class="ai-box" id="cartoonNotes"></div>
+        <div class="palette-row" id="cartoonPalette"></div>
+        <div id="cartoonSliders"></div>
+        <div class="row gap">
+          <button class="btn" id="btnCartoonVariant" title="Đổi ngẫu nhiên thông số quanh kiểu đang chọn">🎲 Thử biến thể</button>
+          <button class="btn" id="btnCartoonAuto">Tự động theo ảnh</button>
+        </div>
+      </div>
+      <div class="row gap"><button class="btn" id="btnCompare" disabled>Lưu bảng so sánh mọi kiểu</button></div>
+    </div>
+
+    <div class="tabpane" id="tab-icon">
+      <p class="muted small">Tạo icon / avatar từ chủ thể trong ảnh. <b>Bấm vào chủ thể trên ảnh</b> để chọn (giữ Shift khi bấm để thêm vùng). Lần đầu cần vài giây để tải model tách nền.</p>
+      <div id="iconEmpty" class="muted">Mở ảnh trước đã.</div>
+      <div id="iconBody" hidden>
+        <div class="icon-preview">
+          <canvas id="iconCanvas" width="1024" height="1024"></canvas>
+          <div class="icon-small" id="iconSmall"></div>
+        </div>
+        <div class="muted small" id="iconNote"></div>
+        <label class="field">Kiểu vẽ
+          <select id="iconStyle"></select>
+        </label>
+        <div class="field">Vùng lấy</div>
+        <div class="seg" id="iconFrame">
+          <button data-frame="face">Cận mặt</button>
+          <button data-frame="full">Toàn bộ chủ thể</button>
+        </div>
+        <div class="field">Khung</div>
+        <div class="seg" id="iconShape"></div>
+        <div class="field">Màu nền</div>
+        <div class="swatches" id="iconBg"></div>
+        <div class="slider"><div class="row"><b>Viền sticker trắng</b><span id="iv-outline"></span></div><input type="range" id="iconOutline" min="0" max="100" step="1"></div>
+        <div class="slider"><div class="row"><b>Khoảng đệm quanh chủ thể</b><span id="iv-padding"></span></div><input type="range" id="iconPadding" min="0" max="45" step="1"></div>
+        <div class="slider"><div class="row"><b>Vòng viền khung</b><span id="iv-ring"></span></div><input type="range" id="iconRing" min="0" max="100" step="1"></div>
+        <label class="check"><input type="checkbox" id="iconShadow"> Bóng đổ mềm</label>
+        <div class="row gap">
+          <button class="btn" id="btnIconAuto">Tách lại tự động</button>
+          <button class="btn primary" id="btnIconPng">Lưu PNG 1024</button>
+          <button class="btn" id="btnIconZip">Lưu bộ icon (.zip)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tabpane" id="tab-ai">
+      <h3>Nhận xét bằng AI <span class="muted small">(tùy chọn)</span></h3>
+      <p class="muted small">Gửi bản xem trước (cạnh dài 1024px) kèm số liệu phân tích cho Claude. Không bấm nút thì LumiPix không gửi gì đi.</p>
+      <label class="field" id="aiProviderRow" hidden>Cách gọi
+        <select id="aiProvider"><option value="sample">Claude trong trang (không cần khóa, token ước tính)</option><option value="api">Claude API bằng khóa của tôi (token chính xác)</option></select>
+      </label>
+      <div id="apiKeyBox">
+        <label class="field">Khóa API Anthropic
+          <input type="password" id="apiKey" placeholder="sk-ant-…" autocomplete="off">
+        </label>
+        <label class="check"><input type="checkbox" id="rememberKey"> Ghi nhớ khóa trên máy này</label>
+      </div>
+      <div class="row gap">
+        <label class="field grow">Model
+          <select id="aiModel"></select>
+        </label>
+        <label class="field">Mức suy nghĩ
+          <select id="aiEffort"><option value="low">thấp</option><option value="medium">vừa</option><option value="high">cao</option></select>
+        </label>
+      </div>
+      <button class="btn primary" id="btnAI" disabled>AI nhận xét ảnh</button>
+      <div id="aiResult"></div>
+
+      <h3>Chi phí AI</h3>
+      <div class="costsum" id="costSum"></div>
+      <p class="muted small" id="ledgerNote" hidden>* Dòng có dấu ≈ là gọi qua Claude trong trang: không tính tiền theo token, số token và USD là ước tính theo giá model đang chọn để đối chiếu.</p>
+      <table class="ledger"><thead><tr><th>Thời điểm</th><th>Model</th><th>Token vào</th><th>Token ra</th><th>USD</th></tr></thead><tbody id="ledgerBody"></tbody></table>
+      <div class="row gap"><button class="btn" id="btnExportLedger">Xuất CSV</button><button class="btn" id="btnClearLedger">Xóa sổ</button></div>
+
+      <h3>Bảng giá <span class="muted small">(USD / 1 triệu token, sửa được)</span></h3>
+      <table class="prices"><thead><tr><th>Model</th><th>Vào</th><th>Ra</th><th>Đọc cache</th><th>Ghi cache</th></tr></thead><tbody id="priceBody"></tbody></table>
+      <div class="row gap">
+        <label class="field">Tỉ giá 1 USD = <input type="number" id="usdVnd" step="100" min="0"> VND</label>
+        <button class="btn" id="btnResetPrices">Khôi phục giá mặc định</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
