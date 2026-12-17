@@ -150,6 +150,20 @@ th { color: var(--muted); font-weight: 500; }
 .chip:hover:not(:disabled) { border-color: #4a5260; }
 .chip:disabled { opacity: .45; cursor: default; }
 .said { font-size: 13.5px; min-height: 20px; }
+.my-styles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.my-styles #myStyles { display: contents; }
+.style-chip { display: inline-flex; align-items: center; }
+.style-chip .chip { border-color: #5a4a20; border-top-right-radius: 0; border-bottom-right-radius: 0; border-right: 0; }
+.style-chip .x { background: var(--panel2); border: 1px solid #5a4a20; border-left: 1px solid var(--line); color: var(--muted, #9aa3b2); border-radius: 0 999px 999px 0; padding: 6px 9px 6px 7px; font: inherit; font-size: 13px; cursor: pointer; }
+.style-chip .x:hover { color: var(--bad); }
+.chip.ghost { background: none; border-style: dashed; color: var(--accent); }
+.style-form input { font-size: 15px; padding: 8px 10px; }
+.mem-box { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; background: var(--panel2); }
+.mem-box summary { cursor: pointer; font-size: 13.5px; padding: 2px 0; }
+.mem-box p { margin: 8px 0; }
+.mem-box ul { margin: 8px 0; padding-left: 18px; display: grid; gap: 4px; }
+.mem-box .check { display: flex; gap: 8px; align-items: center; font-size: 13.5px; cursor: pointer; }
+.mem-box .row-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .said .ok { color: var(--good); }
 .said .warn { color: var(--warn); }
 .big-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

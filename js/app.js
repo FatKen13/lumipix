@@ -8,7 +8,8 @@ import { LAYERS, buildMasks, drawOverlay } from './overlay.js';
 import * as AI from './ai.js';
 import { STYLES, CARTOON_PARAMS, autoCartoon, kmeansPalette, paletteHex, randomVariant } from './cartoon.js';
 import { segmentSubject, maskBox, unionMask } from './segment.js';
-import { parsePrompt, CHIPS } from './prompt.js';
+import { parsePrompt, CHIPS, stripVN } from './prompt.js';
+import * as Mem from './memory.js';
 import { BG_COLORS, personPoints, blurCanvas, refineMask, upsampleAlpha, shrinkImageData, meanLinear, matchGains, personLayer, fillBehind, composite, colorBackdrop, makeCanvas } from './background.js';
 import { BEAUTY_PARAMS, LIP_COLORS, BEAUTY_ZERO, buildBeautyMasks, autoBeauty } from './beauty.js';
 import { composeIcon, downscale, makeZip, suggestBackgrounds, subjectColor, SHAPES, DEFAULT_ICON, ICON_SIZES } from './icon.js';
@@ -59,7 +60,7 @@ function init() {
     $('drop').innerHTML = `<div class="drop-inner"><p><b>Không khởi động được bộ dựng ảnh.</b></p><p class="muted">${esc(e.message)}<br>LumiPix cần trình duyệt hỗ trợ WebGL2 (Chrome, Edge, Firefox, Safari 15+).</p></div>`;
     return;
   }
-  $('fileInput').addEventListener('change', (e) => e.target.files[0] && openFile(e.target.files[0]));
+  $('fileInput').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); });
   $('jsonInput').addEventListener('change', (e) => { if (e.target.files[0]) applyJsonFile(e.target.files[0]); e.target.value = ''; });
   $('btnSample').addEventListener('click', async () => {
     const r = await fetch('assets/sample.jpg');
@@ -121,6 +122,7 @@ function init() {
   initBg();
   initAI();
   initSimple();
+  initMemory();
 }
 
 // ---------------------------------------------------------------- mở & phân tích ảnh
@@ -185,7 +187,8 @@ async function analyze() {
   S.issues = ev.issues; S.scores = ev.scores; S.scene = ev.scene;
   S.defaultEnabled = S.issues.map((i) => i.enabled);
   S.history = [];
-  simpleReady();
+  const memNote = memOnOpen(bmp);
+  simpleReady(memNote);
   $('btnExportJson').disabled = false; $('btnSave').disabled = false; $('btnAI').disabled = false;
   renderAnalysisTab();
   renderCartoonTab();
@@ -217,6 +220,7 @@ function update() {
   scheduleGallery();
   scheduleAfter();
   if (S.bg) bgSoon();
+  memSaveSoon();
 }
 
 function render() {
@@ -1034,6 +1038,7 @@ async function saveImage() {
     const type = S.type;
     const blob = await new Promise((res) => canvas.toBlob(res, type, 0.95));
     if (!blob) throw new Error('Trình duyệt không mã hóa được ảnh kích thước này.');
+    memRecordHabit();
     download(blob, `${S.name}_${S.recipe.cartoon ? 'hoathinh_' + S.recipe.cartoon.style : 'lumipix'}.${type === 'image/png' ? 'png' : 'jpg'}`);
     toast(`Đã lưu ${canvas.width}×${canvas.height} px.`);
   } catch (e) {
@@ -1212,8 +1217,9 @@ function setMode(advanced) {
   if (S.bitmap) requestAnimationFrame(render);
 }
 
-function simpleReady() {
-  for (const el of [$('askInput'), $('askBtn'), $('btnSimpleSave'), $('btnSimpleHold'), ...document.querySelectorAll('.chip')]) el.disabled = false;
+function simpleReady(memNote) {
+  for (const el of [$('askInput'), $('askBtn'), $('btnSimpleSave'), $('btnSimpleHold'), $('btnStyleSave'), ...document.querySelectorAll('.chip')]) el.disabled = false;
+  if (memNote) { say(memNote, 'ok'); return; }
   const n = S.issues.filter((i) => i.enabled).length;
   say(n ? `✓ Đã tự sửa ${n} điểm: ${S.issues.filter((i) => i.enabled).slice(0, 4).map((i) => i.title.toLowerCase()).join(' · ')}${n > 4 ? '…' : ''}.` : '✓ Ảnh đã khá đẹp, không cần sửa nhiều.', 'ok');
 }
@@ -1236,6 +1242,7 @@ function syncControls() {
 
 async function runPrompt(text, label) {
   if (!S.A) { toast('Mở một ảnh trước đã.'); return; }
+  if (await memCommand(text)) { if (!label) $('askInput').value = ''; return; }
   const p = parsePrompt(text);
   if (p.unknown) {
     if (UNSUPPORTED.test(text.toLowerCase())) {
@@ -1274,7 +1281,7 @@ async function applyActions(actions) {
       if (!it) notes.push(a.id === 'tilt' ? 'ảnh không bị nghiêng' : 'không có gợi ý cắt cho ảnh này');
       else { it.enabled = a.on; changed = true; }
     } else if (a.type === 'auto') {
-      S.manual = {}; S.strength = 1; S.cartoon = null;
+      S.manual = {}; S.strength = 1; S.cartoon = null; S.beauty = null;
       S.issues.forEach((i, k) => { i.enabled = S.defaultEnabled[k]; });
       changed = true;
     } else if (a.type === 'original') {
@@ -1489,7 +1496,7 @@ function initBg() {
     $('btnBgAdd').classList.toggle('active', S.bgPick);
     if (S.bgPick) say('Chạm vào phần người/vật bị thiếu trên ảnh.', 'muted');
   });
-  $('btnBgOff').addEventListener('click', () => { if (S.history) S.history.push(snapshot()); S.bg = null; bgShow(); render(); });
+  $('btnBgOff').addEventListener('click', () => { if (S.history) S.history.push(snapshot()); S.bg = null; bgShow(); render(); memSaveSoon(); });
   for (const [id, k] of [['bgScale', 'scale'], ['bgBlur', 'blur'], ['bgMatch', 'match']]) {
     $(id).addEventListener('input', () => { if (!S.bg) return; S.bg[k] = k === 'scale' ? +$(id).value / 100 : +$(id).value; bgShow(); bgSoon(); });
   }
@@ -1522,6 +1529,7 @@ async function setBg(mode, extra = {}) {
   if (mode === 'image' && !S.bg.img) { $('bgFile').click(); return; }
   if (!(await ensurePersonMask())) { S.bg = null; bgShow(); return; }
   bgShow();
+  memSaveSoon();
   await bgCompose();
 }
 
@@ -1564,7 +1572,7 @@ function bgMaskFor(geo) {
 }
 
 let bgTimer = 0;
-function bgSoon(ms = 120) { clearTimeout(bgTimer); bgTimer = setTimeout(() => bgCompose().catch((e) => console.error(e)), ms); }
+function bgSoon(ms = 120) { memSaveSoon(); clearTimeout(bgTimer); bgTimer = setTimeout(() => bgCompose().catch((e) => console.error(e)), ms); }
 
 // Dựng ảnh ghép. maxSide: cạnh dài ảnh kết quả. Trả về canvas.
 async function bgBuild(maxSide, fast = false) {
@@ -1666,6 +1674,7 @@ async function saveBgImage() {
     await nextFrame();
     const c = await bgBuild(4096);
     const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.94));
+    memRecordHabit();
     download(blob, `${S.name}_doiphong.jpg`);
     toast(`Đã lưu ${c.width}×${c.height} px.`);
     S.bgCache.pKey = null; S.bgCache.bKey = null; // trả bộ nhớ đệm về cỡ xem trước
@@ -1693,4 +1702,169 @@ async function bgAddPoint(e) {
     await bgCompose();
   } catch (err) { console.error(err); toast('Lỗi tách nền: ' + err.message); }
   finally { busy(false); }
+}
+
+// ---------------------------------------------------------------- bộ nhớ: nhớ từng ảnh, kiểu của tôi, thói quen
+const GEO_ISSUES = new Set(['tilt', 'composition']);
+function memGroup() { return S.A && S.A.faces && S.A.faces.length ? 'chan_dung' : 'khac'; }
+const plainBeauty = (B) => B ? Object.fromEntries(Object.entries(B).filter(([k, v]) => k !== 'sel' && !k.startsWith('_') && (typeof v === 'number' || k === 'lipColor' || k === 'preset'))) : null;
+const plainCartoon = (C) => C ? Object.fromEntries(Object.entries(C).filter(([k]) => k !== 'palette' && k !== 'autoNotes')) : null;
+
+// Trạng thái chỉnh của ảnh hiện tại (đủ để dựng lại khi mở lại đúng ảnh này).
+function memState() {
+  return {
+    en: Object.fromEntries(S.issues.map((i) => [i.id, i.enabled])),
+    strength: S.strength,
+    manual: JSON.parse(JSON.stringify(S.manual)),
+    cartoon: plainCartoon(S.cartoon),
+    beauty: plainBeauty(S.beauty), sel: S.beauty ? S.beauty.sel : null,
+    bg: S.bg && S.bg.mode !== 'image' ? { mode: S.bg.mode, blur: S.bg.blur, color: S.bg.color } : null,
+  };
+}
+// Áp một trạng thái (đã lưu của ảnh này, hoặc một "kiểu"). Kiểu: không đụng xoay/cắt và cân bằng trắng riêng của ảnh.
+function memApply(st, asStyle) {
+  for (const it of S.issues) if (st.en && it.id in st.en && !(asStyle && GEO_ISSUES.has(it.id))) it.enabled = st.en[it.id];
+  if (st.strength != null) S.strength = st.strength;
+  const man = { ...(st.manual || {}) };
+  if (asStyle) { delete man.wbGains; if (S.manual.wbGains) man.wbGains = S.manual.wbGains; }
+  S.manual = man;
+  S.cartoon = st.cartoon && st.cartoon.style ? { ...autoCartoon(S.A, st.cartoon.style), ...st.cartoon } : null;
+  if (st.beauty) {
+    const sel = !asStyle && st.sel && st.sel.length === S.A.faces.length ? st.sel : beautySel();
+    S.beauty = { ...BEAUTY_ZERO, lipColor: 'natural', ...st.beauty, sel, _edited: true };
+  } else S.beauty = null;
+}
+
+function memOnOpen(bmp) {
+  S.fp = null; S._memKey = null;
+  try { S.fp = Mem.fingerprint(S.big, bmp.width, bmp.height); } catch (e) { console.warn(e); return ''; }
+  let note = '';
+  const saved = Mem.loadEdit(S.fp);
+  if (saved) {
+    memApply(saved, false);
+    if (saved.bg) setTimeout(() => setBg(saved.bg.mode, { blur: saved.bg.blur, color: saved.bg.color }), 0);
+    note = '✓ Đã mở lại chỉnh sửa lần trước của ảnh này. <span class="muted">Gõ <i>tự động</i> để làm lại từ đầu.</span>';
+  } else if (Mem.learnEnabled()) {
+    const h = Mem.habitsFor(memGroup());
+    if (h.labels.length) {
+      S.manual = { ...h.manual };
+      if (h.beauty && S.A.faces.length) S.beauty = { ...BEAUTY_ZERO, lipColor: 'natural', ...h.beauty, sel: beautySel(), _edited: true };
+      const n = S.issues.filter((i) => i.enabled).length;
+      note = `✓ Đã tự sửa ${n} điểm, <b>+ theo thói quen của bạn</b>: ${esc(h.labels.join(' · '))} <span class="muted">(học từ ${h.n} ảnh đã lưu; gõ <i>tự động</i> để bỏ)</span>.`;
+    }
+  }
+  S._memKey = JSON.stringify(memState());
+  renderMemory();
+  return note;
+}
+
+let memTimer = 0;
+function memSaveSoon() {
+  if (!S.fp || !S.issues) return;
+  clearTimeout(memTimer);
+  memTimer = setTimeout(() => {
+    const st = memState(), key = JSON.stringify(st);
+    if (key === S._memKey && !Mem.loadEdit(S.fp)) return; // chưa đổi gì so với lúc mở
+    Mem.saveEdit(S.fp, st);
+  }, 700);
+}
+
+function memRecordHabit() {
+  if (!S.A || !Mem.learnEnabled()) return;
+  const m = { ...S.manual }; delete m.wbGains;
+  const b = S.beauty && Object.keys(BEAUTY_ZERO).some((k) => S.beauty[k] > 0) ? plainBeauty(S.beauty) : null;
+  Mem.recordHabit(memGroup(), m, b);
+  renderMemory();
+}
+
+// Lệnh gõ liên quan bộ nhớ. Trả về true nếu đã xử lý.
+async function memCommand(text) {
+  const t = stripVN(text.toLowerCase()).replace(/\s+/g, ' ').trim();
+  let m;
+  if ((m = t.match(/^(?:luu|ghi nho|nho) (?:kieu|phong cach|style)(?: (?:nay|nay lai))?(?: (?:la|ten la|ten|thanh))? ?(.*)$/))) {
+    const raw = text.trim().split(/\s+/).slice(t.split(' ').length - (m[1] ? m[1].split(' ').length : 0)).join(' ');
+    memSaveStyle(m[1] ? raw : '');
+    return true;
+  }
+  const presets = Mem.loadPresets();
+  const byName = (n) => presets.find((p) => stripVN(p.name.toLowerCase()) === n.trim());
+  m = t.match(/^(?:dung|ap|ap dung|chon) (?:kieu|phong cach|style) (.+)$/);
+  const want = m ? m[1].replace(/^⭐\s*/, '') : byName(t.replace(/^⭐\s*/, '')) ? t.replace(/^⭐\s*/, '') : null;
+  if (want != null) {
+    const p = byName(want);
+    m = [0, want];
+    if (!p) { say(`Chưa có kiểu "${esc(m[1])}". Các kiểu đã lưu: ${presets.length ? esc(presets.map((x) => x.name).join(', ')) : 'chưa có'}.`, 'warn'); return true; }
+    memUseStyle(p);
+    return true;
+  }
+  if (/^(?:quen|xoa|bo) (?:het )?thoi quen/.test(t)) { Mem.forgetHabits(); renderMemory(); say('✓ Đã quên hết thói quen đã học.', 'ok'); return true; }
+  if (/^(?:tat|dung|ngung|khong) (?:tu )?hoc/.test(t)) { Mem.setLearn(false); renderMemory(); say('✓ Đã tắt tự học thói quen.', 'ok'); return true; }
+  if (/^(?:bat|mo) (?:tu )?hoc/.test(t)) { Mem.setLearn(true); renderMemory(); say('✓ Đã bật tự học thói quen.', 'ok'); return true; }
+  if (/^(?:quen|xoa) (?:chinh sua|lan truoc)/.test(t)) { memForgetThis(); return true; }
+  if (/^(?:hoc duoc gi|thoi quen|xem thoi quen|ban hoc duoc gi)/.test(t)) { $('memBox').open = true; renderMemory(); say('Xem phần <b>🧠 Bộ nhớ</b> ngay dưới.', 'ok'); return true; }
+  return false;
+}
+
+function memSaveStyle(name) {
+  if (!S.A) return;
+  const presets = Mem.loadPresets();
+  name = (name || '').trim().slice(0, 24) || `Kiểu ${presets.length + 1}`;
+  const st = memState();
+  delete st.bg; delete st.sel; delete st.manual.wbGains;
+  for (const id of GEO_ISSUES) delete st.en[id];
+  Mem.savePreset(name, st);
+  renderMemory();
+  say(`✓ Đã lưu kiểu <b>⭐ ${esc(name)}</b>. Mở ảnh khác rồi bấm nút đó (hoặc gõ <i>dùng kiểu ${esc(name)}</i>) để áp y như vậy.`, 'ok');
+}
+
+function memUseStyle(p) {
+  if (!S.A) { toast('Mở một ảnh trước đã.'); return; }
+  S.history.push(snapshot());
+  memApply(p, true);
+  syncControls();
+  const extra = p.beauty && !S.A.faces.length ? ' <span class="muted">(ảnh không có khuôn mặt nên phần làm đẹp chỉ tác động theo màu da)</span>' : '';
+  say(`✓ Đã áp kiểu <b>⭐ ${esc(p.name)}</b>. <span class="muted">Gõ <i>hoàn tác</i> để bỏ.</span>${extra}`, 'ok');
+}
+
+function memForgetThis() {
+  if (S.fp) Mem.forgetEdit(S.fp);
+  S._memKey = JSON.stringify(memState());
+  say('✓ Đã quên chỉnh sửa đã lưu của ảnh này (lần sau mở lại sẽ tự sửa từ đầu).', 'ok');
+}
+
+function initMemory() {
+  $('btnStyleSave').addEventListener('click', () => {
+    const f = $('styleForm');
+    f.hidden = !f.hidden;
+    if (!f.hidden) { $('styleName').value = ''; $('styleName').placeholder = `Kiểu ${Mem.loadPresets().length + 1}`; $('styleName').focus(); }
+  });
+  $('styleForm').addEventListener('submit', (e) => { e.preventDefault(); $('styleForm').hidden = true; memSaveStyle($('styleName').value); });
+  $('myStyles').addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del]');
+    if (del) { Mem.deletePreset(del.dataset.del); renderMemory(); return; }
+    const b = e.target.closest('[data-style]');
+    if (!b) return;
+    const p = Mem.loadPresets().find((x) => x.name === b.dataset.style);
+    if (p) memUseStyle(p);
+  });
+  $('memLearn').addEventListener('change', (e) => { Mem.setLearn(e.target.checked); renderMemory(); });
+  $('btnForgetHabits').addEventListener('click', () => { Mem.forgetHabits(); renderMemory(); toast('Đã quên hết thói quen đã học.'); });
+  $('btnForgetEdit').addEventListener('click', () => { memForgetThis(); renderMemory(); });
+  renderMemory();
+}
+
+function renderMemory() {
+  const presets = Mem.loadPresets();
+  $('myStyles').innerHTML = presets.map((p) => `<span class="style-chip"><button type="button" class="chip" data-style="${esc(p.name)}"${S.A ? '' : ' disabled'}>⭐ ${esc(p.name)}</button><button type="button" class="x" data-del="${esc(p.name)}" title="Xóa kiểu này" aria-label="Xóa kiểu ${esc(p.name)}">×</button></span>`).join('');
+  const on = Mem.learnEnabled();
+  $('memLearn').checked = on;
+  const H = Mem.habitSummary();
+  const line = (g, label) => {
+    const h = H[g];
+    if (!h || !h.n) return `<li>${label}: chưa có lần lưu nào.</li>`;
+    if (h.n < 3) return `<li>${label}: đã ghi ${h.n} lần lưu, cần ${3 - h.n} lần nữa mới bắt đầu áp.</li>`;
+    return `<li>${label} (${h.n} lần lưu): ${h.labels.length ? '<b>' + esc(h.labels.join(' · ')) + '</b>' : 'chưa thấy thói quen rõ ràng (bạn ít chỉnh thêm, hoặc mỗi ảnh chỉnh một kiểu)'}.</li>`;
+  };
+  $('memHabits').innerHTML = on ? line('chan_dung', 'Ảnh có người') + line('khac', 'Ảnh khác') : '<li>Đang tắt: không ghi nhận, không tự áp.</li>';
+  $('btnForgetEdit').hidden = !S.fp;
 }
