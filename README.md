@@ -23,6 +23,8 @@ Cần trình duyệt có WebGL2 (Chrome/Edge/Firefox, Safari 15+). Không cần 
 | Nhóm | Nội dung |
 |---|---|
 | **Chế độ đơn giản (v0.3, mặc định)** | Mở ảnh là tự sửa xong · ô **"Bạn muốn sửa gì?"** gõ tiếng Việt có dấu hoặc không dấu: *sáng hơn chút, ấm hơn, bớt rực, ảnh tối quá, mịn da, nét hơn, đen trắng, làm hoạt hình dễ thương, truyện tranh, làm icon, hoàn tác, về ảnh gốc, lưu ảnh*… (hiểu ngay trên máy, miễn phí) · nút bấm nhanh · chỉ 2 nút chính **Giữ xem gốc** và **Lưu ảnh** · câu khó máy không hiểu thì nhờ Claude dịch (chỉ gửi chữ, không gửi ảnh; cần khóa API hoặc chạy trong claude.ai; ghi vào sổ chi phí) · nút **Nâng cao** mở giao diện đầy đủ |
+| **Chân dung (v0.3)** | Làm đẹp theo từng vùng trên mặt (478 điểm mốc): **mịn da** (xóa mụn, đốm thâm, giữ vân da), **sáng da**, **bớt quầng thâm**, **mắt sáng rõ**, **lông mày đậm**, **răng trắng** (chỉ phần răng, không đụng môi/lợi), **son môi** 6 màu, **má hồng** · 3 mức có sẵn: Tự nhiên / Nhẹ nhàng / Trang điểm · chọn từng người khi ảnh có nhiều người · gõ lệnh: *làm đẹp, xóa mụn, trắng răng, son đỏ, má hồng, bớt quầng thâm…* |
+| **Đổi phông (v0.3)** | Tách người khỏi nền (mép tóc tinh chỉnh bằng guided filter) rồi: **làm mờ phông** như máy ảnh ống kính lớn (lấp chỗ người trước khi làm mờ nên không bị quầng) · **nền màu** kiểu phòng chụp · **ghép vào ảnh nền của bạn**: kéo người để đổi chỗ, chỉnh cỡ, tự **hòa màu & độ sáng** người với cảnh, viền "bọc sáng" và bóng đổ nhẹ · lưu tới 4096 px · gõ lệnh: *xóa phông, nền trắng, đổi phông, cho tôi vào bãi biển…* |
 | Phân tích | Histogram R/G/B/độ sáng · cháy sáng & mất chi tiết vùng tối · dải sáng (stop) · tương phản tổng thể (RMS, độ trải) và cục bộ · ám màu / cân bằng trắng (OKLab, điểm gần trung tính, bỏ qua trời & cây) · độ rực Hasler–Süsstrunk · bảng màu k-means++ trong OKLab có % và tên màu tiếng Việt · kiểu phối màu · độ nét (phương sai Laplacian theo khối, đã trừ nhiễu) · độ nhiễu (Immerkær theo khối, ở độ phân giải gốc và khi xem) · độ nghiêng (Hough cho đường ngang/dọc) · chủ thể + gợi ý cắt theo 1/3 · ngược sáng · bản đồ sáng 3×3 và 8×8 · tỉ lệ da/trời/cây · đoán loại ảnh |
 | Khuôn mặt | MediaPipe Face Landmarker (478 điểm, blendshapes, hướng đầu), chạy offline, quét thêm theo ô cho ảnh lớn / nhiều người |
 | Chấm điểm | 6–7 mặt (phơi sáng, tương phản, màu, nét, nhiễu, bố cục, khuôn mặt) + điểm tổng + **điểm ước tính sau khi sửa** (dựng ảnh kết quả rồi phân tích lại) |
@@ -57,6 +59,8 @@ index.html            giao diện
 css/style.css
 js/app.js             điều phối, UI, JSON, lưu ảnh, AI, chế độ đơn giản
 js/prompt.js          hiểu câu lệnh tiếng Việt (có/không dấu) → thao tác chỉnh ảnh
+js/beauty.js          làm đẹp chân dung: mặt nạ từng vùng mặt từ điểm mốc
+js/background.js      đổi phông: tinh chỉnh mép, làm mờ, hòa màu, ghép
 js/analyze.js         toàn bộ phép đo (chỉ đo, không phán xét)
 js/issues.js          chấm điểm, phát hiện lỗi, sinh recipe
 js/renderer.js        WebGL2

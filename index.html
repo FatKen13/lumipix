@@ -34,6 +34,7 @@
       <div class="canvas-wrap" id="canvasWrap" hidden>
         <canvas id="view"></canvas>
         <canvas id="overlay"></canvas>
+        <canvas id="comp" hidden></canvas>
         <div class="badge" id="badge" hidden>ẢNH GỐC</div>
       </div>
       <div class="busy" id="busy" hidden><div class="spinner"></div><span id="busyText">Đang xử lý…</span></div>
@@ -54,6 +55,20 @@
       </form>
       <div class="chips" id="chips"></div>
       <div class="said" id="said" aria-live="polite"><span class="muted">Mở ảnh là LumiPix tự sửa ngay. Muốn khác thì gõ hoặc bấm nút ở trên.</span></div>
+      <div class="bg-card" id="bgCard" hidden>
+        <div class="row"><b>Đổi phông</b><button class="linkbtn" id="btnBgOff" type="button">Bỏ đổi phông</button></div>
+        <div class="seg" id="bgModes">
+          <button type="button" data-mode="blur">Làm mờ phông</button>
+          <button type="button" data-mode="color">Nền màu</button>
+          <button type="button" data-mode="image">Ảnh nền…</button>
+        </div>
+        <input type="file" id="bgFile" accept="image/*" hidden>
+        <div class="swatches" id="bgColors"></div>
+        <div class="slider" id="bgScaleRow"><div class="row"><b>Cỡ người</b><span id="bgScaleV"></span></div><input type="range" id="bgScale" min="20" max="150" step="1"></div>
+        <div class="slider"><div class="row"><b>Độ mờ phông</b><span id="bgBlurV"></span></div><input type="range" id="bgBlur" min="0" max="100" step="1"></div>
+        <div class="slider" id="bgMatchRow"><div class="row"><b>Hòa màu người với cảnh</b><span id="bgMatchV"></span></div><input type="range" id="bgMatch" min="0" max="100" step="1"></div>
+        <p class="muted small" id="bgNote"></p>
+      </div>
       <div class="simple-icon" id="simpleIcon" hidden>
         <canvas id="simpleIconCanvas" width="320" height="320"></canvas>
         <div class="col">

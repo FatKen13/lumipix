@@ -168,3 +168,11 @@ body:not(.simple) .chips, body:not(.simple) .big-actions, body:not(.simple) #sim
 #beautyPresets .btn.active { border-color: var(--accent); color: var(--accent); }
 .swatches.lip button { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; }
 .swatches.lip button.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+#comp { display: block; box-shadow: 0 4px 30px rgba(0,0,0,.5); }
+.bg-mode #view { display: none; }
+.bg-drag #canvasWrap { cursor: grab; }
+.bg-card { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 8px; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.seg button { background: #15181c; border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 7px 4px; font: inherit; font-size: 13px; cursor: pointer; }
+.seg button.active { border-color: var(--accent); color: var(--accent); }
+.bg-card .swatches { margin: 0; }

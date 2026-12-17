@@ -12,6 +12,9 @@
 const LIPS = { do: 'red', hong: 'rose', cam: 'coral', man: 'berry', tim: 'berry', nude: 'nude', nau: 'nude' };
 function lipColorOf(m) { const w = m && (m[1] || m[2]); return w ? LIPS[stripVN(w)] || null : null; }
 
+const BGC = { trang: '#ffffff', den: '#15181d', xam: '#8a9099', 'xanh la': '#a9cdb0', xanh: '#9db8dc', hong: '#f6d9de', kem: '#f4f1ec', be: '#efe4d2' };
+function bgColorOf(m) { const w = m && m[1]; return w ? BGC[stripVN(w)] || '#ffffff' : '#ffffff'; }
+
 export const stripVN = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 
 // Từ khóa viết có dấu; bản không dấu được sinh tự động. ascii: mẫu riêng khi người dùng gõ không dấu
@@ -22,6 +25,12 @@ const RULES = [
   { re: 'hoàn tác|quay lại|trở lại|lùi lại|undo|làm lại từ đầu', act: () => [{ type: 'undo' }], label: 'Hoàn tác', sign: 'fixed', only: true },
   { re: 'ảnh gốc|về gốc|bỏ hết|xóa hết|như cũ|không sửa|reset|nguyên bản', act: () => [{ type: 'original' }], label: 'Về ảnh gốc', sign: 'fixed', only: true },
   { re: 'tắt hoạt hình|bỏ hoạt hình|tắt hoạt họa|bỏ hoạt họa|ảnh thật|bỏ vẽ|tắt vẽ', act: () => [{ type: 'cartoon', style: 'none' }], label: 'Tắt hoạt hình', sign: 'fixed' },
+  { re: 'bỏ đổi phông|tắt đổi phông|nền cũ|phông cũ|nền gốc|phông gốc|giữ nền', act: () => [{ type: 'bg', mode: 'off' }], label: 'Bỏ đổi phông', sign: 'fixed', only: true },
+  { re: 'xóa phông|xoá phông|làm mờ phông|mờ phông|phông mờ|làm mờ nền|mờ nền|nền mờ|bokeh|chụp chân dung', act: () => [{ type: 'bg', mode: 'blur' }], label: 'Làm mờ phông', sign: 'fixed' },
+  { re: '(?:phông|nền|phong nền)(?: màu)? (trắng|đen|xám|xanh lá|xanh|hồng|kem|be)|xóa nền|xoá nền|bỏ nền|tách nền',
+    act: (m, g) => [{ type: 'bg', mode: 'color', color: bgColorOf(g) }], label: 'Nền màu', sign: 'fixed' },
+  { re: 'đổi phông|thay phông|đổi nền|thay nền|ghép|phong cảnh|nền khác|phông khác|tách người|đưa vào|cho vào|đẩy vào|(?:vào|ra|lên|ở) (?:bãi biển|biển|núi|rừng|phố|thành phố|công viên|cánh đồng|vũ trụ)',
+    act: () => [{ type: 'bg', mode: 'image' }], label: 'Đổi phông (chọn ảnh nền)', sign: 'fixed' },
   { re: 'icon|avatar|ảnh đại diện|sticker|biểu tượng|hình đại diện|logo', act: () => [{ type: 'icon' }], label: 'Làm icon', sign: 'fixed' },
   { re: 'truyện tranh|comic|manga|tranh truyện', act: () => [{ type: 'cartoon', style: 'comic' }], label: 'Truyện tranh', sign: 'fixed' },
   { re: 'anime|hoạt hình nhật', act: () => [{ type: 'cartoon', style: 'anime' }], label: 'Anime', sign: 'fixed' },
@@ -155,6 +164,8 @@ export const CHIPS = [
   ['💥 Truyện tranh', 'truyện tranh'],
   ['✏️ Phác thảo', 'phác thảo'],
   ['🎨 Màu nước', 'màu nước'],
+  ['🏞️ Đổi phông', 'đổi phông'],
+  ['📷 Xóa phông', 'xóa phông'],
   ['🙂 Làm icon', 'làm icon'],
   ['↩️ Hoàn tác', 'hoàn tác'],
 ];
