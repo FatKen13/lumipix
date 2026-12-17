@@ -9,6 +9,9 @@
 //   {type:'auto'} {type:'original'} {type:'undo'} {type:'save'} {type:'icon'}
 //   {type:'cartoon', style}            'none' để tắt
 
+const LIPS = { do: 'red', hong: 'rose', cam: 'coral', man: 'berry', tim: 'berry', nude: 'nude', nau: 'nude' };
+function lipColorOf(m) { const w = m && (m[1] || m[2]); return w ? LIPS[stripVN(w)] || null : null; }
+
 export const stripVN = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 
 // Từ khóa viết có dấu; bản không dấu được sinh tự động. ascii: mẫu riêng khi người dùng gõ không dấu
@@ -27,13 +30,25 @@ const RULES = [
   { re: 'pixel|8 ?bit|điện tử|ô vuông', act: () => [{ type: 'cartoon', style: 'pixel' }], label: 'Pixel', sign: 'fixed' },
   { re: 'phác thảo|bút chì|vẽ chì|sketch|vẽ tay|chì', act: () => [{ type: 'cartoon', style: 'sketch' }], label: 'Phác thảo', sign: 'fixed' },
   { re: 'dễ thương|cute|chibi|đáng yêu|hoạt hình|hoạt họa|cartoon|vẽ', ascii: 'de thuong|cute|chibi|dang yeu|hoat hinh|hoat hoa|cartoon|ve tranh|ve hoat hinh', act: () => [{ type: 'cartoon', style: 'cute' }], label: 'Hoạt hình dễ thương', sign: 'fixed' },
+  { re: 'tắt làm đẹp|bỏ làm đẹp|bỏ trang điểm|tắt trang điểm', act: () => [{ type: 'beautyPreset', preset: 'off' }], label: 'Tắt làm đẹp', sign: 'fixed', only: true },
+  { re: 'trang điểm|makeup|make up|đánh phấn', act: (m) => [{ type: 'beautyPreset', preset: m < 1 ? 'soft' : 'makeup' }], label: 'Trang điểm', sign: 'fixed' },
+  { re: 'làm đẹp|đẹp da|chân dung|beauty|đẹp trai|xinh', act: () => [{ type: 'beautyPreset', preset: 'natural' }], label: 'Làm đẹp chân dung', sign: 'fixed' },
+  { re: 'son(?: môi)?(?: màu)?(?: (đỏ|hồng|cam|mận|tím|nude|nâu))?|môi(?: (đỏ|hồng|cam|mận|tím|nude|nâu|tươi|căng))?',
+    act: (m, g) => [{ type: 'beauty', key: 'lips', delta: 45 * m, color: lipColorOf(g) }], label: 'Son môi', labelNeg: 'Bớt son', sign: 'neg' },
+  { re: 'má hồng|hồng má|má', act: (m) => [{ type: 'beauty', key: 'blush', delta: 35 * m }], label: 'Má hồng', labelNeg: 'Bớt má hồng', sign: 'neg' },
+  { re: 'quầng thâm|thâm mắt|bọng mắt|mắt thâm', act: (m) => [{ type: 'beauty', key: 'under', delta: 35 * m }], label: 'Bớt quầng thâm', sign: 'fixed' },
+  { re: 'lông mày|chân mày', act: (m) => [{ type: 'beauty', key: 'brows', delta: 25 * m }], label: 'Lông mày đậm', labelNeg: 'Bớt đậm lông mày', sign: 'neg' },
+  { re: 'răng', act: (m) => [{ type: 'beauty', key: 'teeth', delta: 35 * m }], label: 'Răng trắng', labelNeg: 'Bớt trắng răng', sign: 'neg' },
+  { re: 'mắt', ascii: 'doi mat|mat to|mat long lanh|mat ro|mat sang hon', act: (m) => [{ type: 'beauty', key: 'eyes', delta: 30 * m }], label: 'Mắt sáng', labelNeg: 'Bớt chỉnh mắt', sign: 'neg' },
+  { re: 'mịn da|da mịn|xóa mụn|mụn|tàn nhang|nám|đốm|nếp nhăn|nhăn|lỗ chân lông', act: (m) => [{ type: 'beauty', key: 'skin', delta: 25 * m }], label: 'Mịn da', labelNeg: 'Bớt mịn da', sign: 'neg', noFlipWords: 'mụn|tàn nhang|nám|đốm|nếp nhăn|nhăn|lỗ chân lông' },
+  { re: '(?:sáng|trắng) da|da (?:sáng|trắng)', act: (m) => [{ type: 'beauty', key: 'bright', delta: 20 * m }], label: 'Sáng da', labelNeg: 'Bớt sáng da', sign: 'neg' },
   { re: '(?:sửa|chỉnh|hiệu ứng|mức) (?:mạnh|nhiều|đậm)(?: hơn)?', act: (m) => [{ type: 'strength', delta: 0.25 * m }], label: 'Sửa mạnh hơn', labelNeg: 'Sửa nhẹ hơn', sign: 'neg' },
   { re: '(?:sửa|chỉnh|hiệu ứng|mức) (?:nhẹ|ít)(?: hơn)?|tự nhiên', act: (m) => [{ type: 'strength', delta: -0.25 * m }], label: 'Sửa nhẹ hơn', labelNeg: 'Sửa mạnh hơn', sign: 'neg' },
   { re: 'tự động|tự sửa|auto|sửa giúp|sửa đi|chuẩn|đẹp', act: () => [{ type: 'auto' }], label: 'Tự động sửa', sign: 'fixed' },
   { re: 'ngược sáng|ngược nắng', act: (m) => [{ type: 'adjust', key: 'shadows', delta: 30 * m }, { type: 'adjust', key: 'faceLight', delta: 20 * m }], label: 'Sửa ngược sáng', sign: 'fixed' },
-  { re: 'mịn da|làm mịn|mịn|mượt|nhiễu|noise|hạt|sạn', act: (m) => [{ type: 'adjust', key: 'denoise', delta: 30 * m }], label: 'Mịn hơn / giảm nhiễu', labelNeg: 'Bớt làm mịn', sign: 'neg',
-    ascii: 'min da|lam min|min|muot|(?:giam|bot|khu|loc|chong|bi|het|nhieu) nhieu|noise|hat|san', noFlipWords: 'nhiễu|noise|hạt|sạn' },
-  { re: '(?:sáng|trắng) (?:da|mặt|khuôn mặt)|(?:da|mặt|khuôn mặt) (?:sáng|tối|đen|thiếu sáng)|làm sáng mặt', act: (m) => [{ type: 'adjust', key: 'faceLight', delta: 30 * m }], label: 'Sáng mặt', labelNeg: 'Bớt sáng mặt', sign: 'neg' },
+  { re: 'làm mịn|mịn|mượt|nhiễu|noise|hạt|sạn', act: (m) => [{ type: 'adjust', key: 'denoise', delta: 30 * m }], label: 'Mịn hơn / giảm nhiễu', labelNeg: 'Bớt làm mịn', sign: 'neg',
+    ascii: 'lam min|min|muot|(?:giam|bot|khu|loc|chong|bi|het|nhieu) nhieu|noise|hat|san', noFlipWords: 'nhiễu|noise|hạt|sạn' },
+  { re: '(?:sáng) (?:mặt|khuôn mặt)|(?:mặt|khuôn mặt) (?:sáng|tối|đen|thiếu sáng)|làm sáng mặt', act: (m) => [{ type: 'adjust', key: 'faceLight', delta: 30 * m }], label: 'Sáng mặt', labelNeg: 'Bớt sáng mặt', sign: 'neg' },
   { re: 'vùng sáng|chỗ sáng|cháy sáng|bị cháy|chỗ cháy|cháy|bầu trời|trời', act: (m) => [{ type: 'adjust', key: 'highlights', delta: -30 * m }], label: 'Giữ chi tiết vùng sáng', sign: 'fixed' },
   { re: 'vùng tối|chỗ tối|bóng tối|vùng bóng|chi tiết tối|bóng', act: (m) => [{ type: 'adjust', key: 'shadows', delta: 30 * m }], label: 'Mở vùng tối', sign: 'fixed' },
   { re: 'đen trắng|trắng đen|xám|grayscale|black ?white', act: () => [{ type: 'set', key: 'saturation', value: -100 }], label: 'Đen trắng', sign: 'fixed' },
@@ -101,7 +116,7 @@ export function parsePrompt(input) {
         const nf = r.noFlipWords && (hasAccent ? r.nfVN : r.nfAS).test(m[0]);
         s = neg && !nf ? -1 : 1;
       }
-      out.actions.push(...r.act(s * mult));
+      out.actions.push(...r.act(s * mult, m));
       out.understood.push((s < 0 ? r.labelNeg || r.label : r.label) + (r.sign === 'fixed' && r.only ? '' : mult < 1 ? ' (nhẹ)' : mult > 1 ? ' (mạnh)' : ''));
       rest = rest.replace(re, ' · ');
       hit = true;
@@ -132,7 +147,8 @@ export const CHIPS = [
   ['❄️ Mát hơn', 'mát hơn'],
   ['🌈 Màu tươi', 'rực hơn'],
   ['🍃 Màu dịu', 'nhạt màu'],
-  ['🧴 Mịn hơn', 'mịn hơn'],
+  ['💄 Làm đẹp', 'làm đẹp'],
+  ['🧴 Mịn da', 'mịn da'],
   ['🔍 Nét hơn', 'nét hơn'],
   ['⚫ Đen trắng', 'đen trắng'],
   ['🧸 Hoạt hình', 'hoạt hình dễ thương'],

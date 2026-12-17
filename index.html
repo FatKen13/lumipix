@@ -73,6 +73,7 @@
       <button class="tab active" data-tab="overview">Tổng quan</button>
       <button class="tab" data-tab="analysis">Phân tích</button>
       <button class="tab" data-tab="adjust">Tinh chỉnh</button>
+      <button class="tab" data-tab="beauty">Chân dung</button>
       <button class="tab" data-tab="cartoon">Hoạt hình</button>
       <button class="tab" data-tab="icon">Icon</button>
       <button class="tab" data-tab="ai">AI &amp; Chi phí</button>
@@ -109,6 +110,23 @@
       <div id="sliders"></div>
       <div class="row gap">
         <button class="btn" id="btnResetManual">Đặt lại chỉnh tay</button>
+      </div>
+    </div>
+
+    <div class="tabpane" id="tab-beauty">
+      <div class="empty muted" id="beautyEmpty">Mở một ảnh có người để làm đẹp chân dung.</div>
+      <div id="beautyBody" hidden>
+        <p class="muted small" id="beautyNote"></p>
+        <div class="faces-pick" id="beautyFaces"></div>
+        <div class="row gap" id="beautyPresets">
+          <button class="btn" type="button" data-preset="natural">Tự nhiên</button>
+          <button class="btn" type="button" data-preset="soft">Nhẹ nhàng</button>
+          <button class="btn" type="button" data-preset="makeup">Trang điểm</button>
+          <button class="btn" type="button" data-preset="off">Tắt</button>
+        </div>
+        <div id="beautySliders"></div>
+        <div id="lipBox"><h3>Màu son</h3><div class="swatches lip" id="lipColors"></div></div>
+        <p class="muted small">Giữ chuột lên ảnh (hoặc nút Giữ xem gốc) để so với ảnh gốc.</p>
       </div>
     </div>
 

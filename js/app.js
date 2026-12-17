@@ -9,6 +9,7 @@ import * as AI from './ai.js';
 import { STYLES, CARTOON_PARAMS, autoCartoon, kmeansPalette, paletteHex, randomVariant } from './cartoon.js';
 import { segmentSubject, maskBox, unionMask } from './segment.js';
 import { parsePrompt, CHIPS } from './prompt.js';
+import { BEAUTY_PARAMS, LIP_COLORS, BEAUTY_ZERO, buildBeautyMasks, autoBeauty } from './beauty.js';
 import { composeIcon, downscale, makeZip, suggestBackgrounds, subjectColor, SHAPES, DEFAULT_ICON, ICON_SIZES } from './icon.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,7 @@ const S = {
   showOriginal: false, analysisMode: false,
   layers: { thirds: true, subject: true, crop: true, horizon: true, faces: true, clipping: false, zones: false, regions: false, sharpness: false },
   after: null, aiLast: null,
+  beauty: null, // {skin, bright, ..., lipColor, sel:[bool]}
   cartoon: null, // {style, mode, smooth, ..., palette}
   tab: 'overview',
   icon: { points: [], mask: null, opts: { ...DEFAULT_ICON }, bgColor: null, bgList: [], canvas: null },
@@ -111,6 +113,7 @@ function init() {
   buildSliders();
   initCartoon();
   initIcon();
+  initBeauty();
   initAI();
   initSimple();
 }
@@ -133,7 +136,7 @@ async function openFile(file) {
     renderer.setSource(bitmap, preview);
     S.manual = {}; S.strength = 1; $('strength').value = 100; $('strengthVal').textContent = '100%';
     $('drop').hidden = true; $('canvasWrap').hidden = false; $('toolbar').hidden = false;
-    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S._palKey = null; S._galleryKey = null;
+    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S.beauty = null; S._bm = null; S._palKey = null; S._galleryKey = null;
     S.icon.points = []; S.icon.mask = null; S.icon.bgColor = null; S.icon.art = null;
     $('simpleIcon').hidden = true;
     render();
@@ -181,6 +184,7 @@ async function analyze() {
   $('btnExportJson').disabled = false; $('btnSave').disabled = false; $('btnAI').disabled = false;
   renderAnalysisTab();
   renderCartoonTab();
+  renderBeautyTab();
   update();
   busy(false);
   $('iconEmpty').hidden = true; $('iconBody').hidden = false;
@@ -192,6 +196,8 @@ async function analyze() {
 function currentRecipe() {
   const r = buildRecipe(S.issues, S.strength, S.manual, S.A ? S.A.faces : []);
   if (S.manual.wbGains) r.wbGains = r.wbGains.map((g, i) => round(g * S.manual.wbGains[i], 4));
+  const b = beautyFor();
+  if (b) r.beauty = b;
   if (S.cartoon && S.cartoon.style !== 'none') r.cartoon = withCartoon(r, S.cartoon);
   return r;
 }
@@ -944,7 +950,7 @@ function exportPayload() {
   const A = { ...S.A };
   delete A._maps;
   return {
-    lumipix: '0.2',
+    lumipix: '0.3',
     kind: 'lumipix.edit',
     exportedAt: new Date().toISOString(),
     source: { name: S.name, width: S.bitmap.width, height: S.bitmap.height },
@@ -988,7 +994,11 @@ async function applyJsonFile(file) {
   const c = rec.final.cartoon;
   S.cartoon = c && STYLES[c.style] ? { ...c, autoNotes: ['thông số lấy từ file JSON'] } : null;
   S._palKey = null;
+  const bj = rec.final.beauty;
+  S.beauty = bj ? { ...BEAUTY_ZERO, ...Object.fromEntries(Object.keys(BEAUTY_ZERO).map((k) => [k, bj[k] || 0])), lipColor: LIP_COLORS[bj.lipColor] ? bj.lipColor : 'natural',
+    sel: sameImage && Array.isArray(bj.faces) ? bj.faces : beautySel() } : null;
   renderCartoonTab();
+  renderBeautyTab();
   $('strength').value = Math.round(S.strength * 100); $('strengthVal').textContent = Math.round(S.strength * 100) + '%';
   buildSliders();
   update();
@@ -1191,15 +1201,16 @@ function simpleReady() {
 function say(html, cls = '') { $('said').innerHTML = `<span class="${cls}">${html}</span>`; }
 
 function snapshot() {
-  return { en: S.issues.map((i) => i.enabled), strength: S.strength, manual: JSON.parse(JSON.stringify(S.manual)), cartoon: S.cartoon ? JSON.parse(JSON.stringify(S.cartoon)) : null };
+  return { en: S.issues.map((i) => i.enabled), strength: S.strength, manual: JSON.parse(JSON.stringify(S.manual)), cartoon: S.cartoon ? JSON.parse(JSON.stringify(S.cartoon)) : null, beauty: S.beauty ? JSON.parse(JSON.stringify(S.beauty)) : null };
 }
 function restore(sn) {
   sn.en.forEach((e, i) => { if (S.issues[i]) S.issues[i].enabled = e; });
-  S.strength = sn.strength; S.manual = sn.manual; S.cartoon = sn.cartoon;
+  S.strength = sn.strength; S.manual = sn.manual; S.cartoon = sn.cartoon; S.beauty = sn.beauty;
 }
 function syncControls() {
   $('strength').value = Math.round(S.strength * 100); $('strengthVal').textContent = Math.round(S.strength * 100) + '%';
   renderCartoonTab();
+  renderBeautyTab();
   update();
 }
 
@@ -1247,11 +1258,24 @@ async function applyActions(actions) {
       S.issues.forEach((i, k) => { i.enabled = S.defaultEnabled[k]; });
       changed = true;
     } else if (a.type === 'original') {
-      S.manual = {}; S.cartoon = null;
+      S.manual = {}; S.cartoon = null; S.beauty = null;
       S.issues.forEach((i) => { i.enabled = false; });
       notes.push('gõ "tự động" để sửa lại'); changed = true;
     } else if (a.type === 'cartoon') {
       S.cartoon = a.style === 'none' ? null : autoCartoon(S.A, a.style); changed = true;
+    } else if (a.type === 'beautyPreset') {
+      if (a.preset === 'off') S.beauty = null;
+      else { S.beauty = { ...autoBeauty(S.A, a.preset), lipColor: (S.beauty && S.beauty.lipColor) || 'natural', sel: (S.beauty && S.beauty.sel) || beautySel(), preset: a.preset }; }
+      if (a.preset !== 'off' && !S.A.faces.length) notes.push(window.claude ? 'bản trên claude.ai chưa có model khuôn mặt: chỉ làm mịn & sáng da theo màu da' : 'không thấy khuôn mặt: chỉ làm mịn & sáng da theo màu da');
+      changed = true;
+    } else if (a.type === 'beauty') {
+      if (!S.beauty) S.beauty = { ...BEAUTY_ZERO, lipColor: 'natural', sel: beautySel() };
+      if (a.color) S.beauty.lipColor = a.color;
+      // chọn màu son: giữ mức đang có (tối thiểu 50), không cộng dồn
+      if (a.key === 'lips' && a.color && a.delta > 0) S.beauty.lips = Math.max(S.beauty.lips || 0, 50);
+      else S.beauty[a.key] = clamp(Math.round((S.beauty[a.key] || 0) + a.delta), 0, 100);
+      if (BEAUTY_PARAMS[a.key].lm && !S.A.faces.length) notes.push('cần nhận diện khuôn mặt cho mục này');
+      changed = true;
     } else if (a.type === 'icon') doIcon = true;
     else if (a.type === 'save') doSave = true;
   }
@@ -1309,4 +1333,103 @@ async function askAI(text) {
     console.error(e);
     say('Lỗi khi nhờ Claude: ' + esc(e.message), 'warn');
   } finally { $('askBtn').disabled = false; }
+}
+
+// ---------------------------------------------------------------- tab Chân dung (làm đẹp)
+function beautySel() { return (S.A ? S.A.faces : []).map(() => true); }
+
+// Thông số làm đẹp cho công thức + đảm bảo mặt nạ đã nạp vào bộ dựng.
+function beautyFor() {
+  const B = S.beauty;
+  if (!B || !S.A || !Object.keys(BEAUTY_ZERO).some((k) => B[k] > 0)) return null;
+  const faces = S.A.faces || [];
+  const sel = faces.map((f, i) => B.sel[i] !== false);
+  const want = faces.length ? 'lm:' + sel.map((x) => (x ? 1 : 0)).join('') : 'nolm';
+  if (!S._bm || (S._bm.key !== want && !S._bm.key.startsWith(want + ':'))) S._bm = buildBeautyMasks(faces, sel, renderer.W, renderer.H);
+  renderer.setBeautyMasks(S._bm);
+  const out = { maskKey: S._bm.key, faces: sel, lipColor: B.lipColor };
+  for (const k of Object.keys(BEAUTY_ZERO)) out[k] = B[k] || 0;
+  const lc = LIP_COLORS[B.lipColor];
+  if (lc && lc.lab) out.lipLab = lc.lab;
+  return out;
+}
+
+function initBeauty() {
+  $('beautySliders').innerHTML = Object.entries(BEAUTY_PARAMS).map(([k, d]) => `
+    <div class="slider" data-bk="${k}">
+      <div class="row"><b>${d.label}</b><span id="bv-${k}">0</span></div>
+      <input type="range" data-k="${k}" min="0" max="100" step="1" value="0">
+      ${d.hint ? `<div class="auto">${d.hint}</div>` : ''}
+    </div>`).join('');
+  $('beautySliders').addEventListener('input', (e) => {
+    const k = e.target.dataset.k; if (!k || !S.A) return;
+    if (!S.beauty) S.beauty = { ...BEAUTY_ZERO, lipColor: 'natural', sel: beautySel() };
+    S.beauty[k] = +e.target.value; S.beauty._edited = true;
+    $('bv-' + k).textContent = e.target.value;
+    markPreset(); update();
+  });
+  $('beautyPresets').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || !S.A) return;
+    const p = b.dataset.preset;
+    S.beauty = p === 'off' ? null : { ...autoBeauty(S.A, p), lipColor: (S.beauty && S.beauty.lipColor) || 'natural', sel: (S.beauty && S.beauty.sel) || beautySel() };
+    if (S.beauty) { S.beauty.preset = p; S.beauty._edited = false; }
+    renderBeautyTab(); update();
+  });
+  $('lipColors').innerHTML = Object.entries(LIP_COLORS).map(([k, v]) => `<button type="button" data-lip="${k}" title="${v.label}" style="background:${v.css}"></button>`).join('');
+  $('lipColors').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b || !S.A) return;
+    if (!S.beauty) S.beauty = { ...BEAUTY_ZERO, lipColor: 'natural', sel: beautySel() };
+    S.beauty.lipColor = b.dataset.lip;
+    if (!S.beauty.lips) S.beauty.lips = 45;
+    renderBeautyTab(); update();
+  });
+  $('beautyFaces').addEventListener('click', (e) => {
+    const b = e.target.closest('.face-chip'); if (!b || !S.A) return;
+    if (!S.beauty) S.beauty = { ...autoBeauty(S.A, 'natural'), lipColor: 'natural', sel: beautySel() };
+    const i = +b.dataset.i;
+    S.beauty.sel[i] = S.beauty.sel[i] === false;
+    if (!S.beauty.sel.some((x) => x !== false)) { S.beauty.sel[i] = true; toast('Cần chọn ít nhất một người.'); }
+    renderBeautyTab(); update();
+  });
+}
+function markPreset() {
+  document.querySelectorAll('#beautyPresets button').forEach((b) => b.classList.toggle('active', !!S.beauty && S.beauty.preset === b.dataset.preset && !S.beauty._edited));
+}
+
+function renderBeautyTab() {
+  if (!S.A) { $('beautyEmpty').hidden = false; $('beautyBody').hidden = true; return; }
+  $('beautyEmpty').hidden = true; $('beautyBody').hidden = false;
+  const faces = S.A.faces || [];
+  const B = S.beauty;
+  const hasLm = faces.some((f) => f.landmarks && f.landmarks.length >= 468);
+  $('beautyNote').textContent = faces.length
+    ? `Thấy ${faces.length} khuôn mặt.${faces.length > 1 ? ' Bấm vào từng người để chọn ai được làm đẹp.' : ''} Mỗi mục chỉ tác động đúng vùng của nó (da, mắt, môi, răng…).`
+    : (window.claude ? 'Bản trên claude.ai chưa có model khuôn mặt nên chỉ làm mịn & sáng da theo màu da. Bản đầy đủ (GitHub) có đủ mắt, môi, răng, má.' : 'Không thấy khuôn mặt nào: chỉ làm mịn & sáng da theo màu da.');
+  // ảnh nhỏ từng khuôn mặt
+  const box = $('beautyFaces');
+  if (box.dataset.key !== S.name + faces.length) {
+    box.dataset.key = S.name + faces.length;
+    box.innerHTML = '';
+    faces.slice(0, 8).forEach((f, i) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'face-chip'; b.dataset.i = i;
+      const c = document.createElement('canvas'); c.width = c.height = 112;
+      const big = S.big, side = Math.max(f.box.w * big.width, f.box.h * big.height) * 1.3;
+      const cx = (f.box.x + f.box.w / 2) * big.width, cy = (f.box.y + f.box.h / 2) * big.height;
+      const tmp = new OffscreenCanvasOr(big.width, big.height); tmp.getContext('2d').putImageData(big, 0, 0);
+      c.getContext('2d').drawImage(tmp, cx - side / 2, cy - side / 2, side, side, 0, 0, 112, 112);
+      b.append(c, document.createTextNode('Người ' + (i + 1)));
+      box.appendChild(b);
+    });
+  }
+  box.querySelectorAll('.face-chip').forEach((b) => b.classList.toggle('on', !B || B.sel[+b.dataset.i] !== false));
+  box.hidden = faces.length < 2;
+  for (const [k, d] of Object.entries(BEAUTY_PARAMS)) {
+    const el = document.querySelector(`#beautySliders [data-bk="${k}"]`);
+    el.hidden = d.lm && !hasLm;
+    const v = B ? B[k] || 0 : 0;
+    el.querySelector('input').value = v; $('bv-' + k).textContent = v;
+  }
+  $('lipBox').hidden = !hasLm;
+  document.querySelectorAll('#lipColors button').forEach((b) => b.classList.toggle('active', (B ? B.lipColor : 'natural') === b.dataset.lip));
+  markPreset();
 }

@@ -38,7 +38,7 @@ h3 { font-size: 14px; margin: 18px 0 8px; }
 .layers label { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; }
 .panel { border-left: 1px solid var(--line); background: var(--panel); overflow-y: auto; min-height: 0; }
 .tabs { display: flex; flex-wrap: wrap; position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); z-index: 2; }
-.tab { flex: 1 0 33.3%; background: none; border: 0; color: var(--muted); padding: 9px 2px; cursor: pointer; font: inherit; font-size: 13px; white-space: nowrap; border-bottom: 2px solid transparent; }
+.tab { flex: 1 0 25%; background: none; border: 0; color: var(--muted); padding: 9px 2px; cursor: pointer; font: inherit; font-size: 13px; white-space: nowrap; border-bottom: 2px solid transparent; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); }
 .tabpane { display: none; padding: 14px 16px 30px; }
 .tabpane.active { display: block; }
@@ -159,3 +159,12 @@ th { color: var(--muted); font-weight: 500; }
 .simple-icon .col { display: grid; gap: 6px; }
 body.simple .tabs, body.simple .tabpane, body.simple #btnExportJson, body.simple #lblApplyJson, body.simple #btnSave, body.simple #toolbar { display: none !important; }
 body:not(.simple) .chips, body:not(.simple) .big-actions, body:not(.simple) #simpleScore { display: none; }
+.faces-pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.face-chip { display: grid; justify-items: center; gap: 3px; background: var(--panel2); border: 2px solid var(--line); border-radius: 10px; padding: 5px; color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+.face-chip canvas { width: 56px; height: 56px; border-radius: 8px; display: block; }
+.face-chip.on { border-color: var(--accent); }
+.face-chip:not(.on) canvas { opacity: .45; }
+#beautyPresets { margin: 0 0 14px; }
+#beautyPresets .btn.active { border-color: var(--accent); color: var(--accent); }
+.swatches.lip button { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; }
+.swatches.lip button.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }

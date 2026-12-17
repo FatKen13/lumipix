@@ -522,6 +522,110 @@ void main(){
   o = vec4(mix(orig, clamp(col, 0.0, 1.0), u_mix), 1.0);
 }`;
 
+
+// ---------------------------------------------------------------- làm đẹp chân dung
+// Mặt nạ (theo toạ độ ảnh nguồn, trong khung u_mRect): tex1 = da, mắt, môi, răng; tex2 = quầng thâm, má, mày, cỡ mặt.
+const BEAUTY_COMMON = FACE_MASK + `
+uniform sampler2D u_mask1; uniform sampler2D u_mask2;
+uniform vec3 u_m0; uniform vec3 u_m1; uniform vec2 u_srcSize; uniform vec4 u_mRect; uniform float u_noLm;
+vec2 maskUV(vec2 tp){
+  vec2 p = u_tileOrigin + tp / u_scale;
+  vec2 sp = vec2(dot(u_m0, vec3(p, 1.0)), dot(u_m1, vec3(p, 1.0))) / u_srcSize;
+  return (sp - u_mRect.xy) / u_mRect.zw;
+}
+float inRect(vec2 uv){ return step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0); }
+vec3 bOk(vec3 c){
+  float l = 0.4122214708*c.r + 0.5363325363*c.g + 0.0514459929*c.b;
+  float m = 0.2119034982*c.r + 0.6806995451*c.g + 0.1073969566*c.b;
+  float s = 0.0883024619*c.r + 0.2817188376*c.g + 0.6299787005*c.b;
+  l = sign(l)*pow(abs(l), 1.0/3.0); m = sign(m)*pow(abs(m), 1.0/3.0); s = sign(s)*pow(abs(s), 1.0/3.0);
+  return vec3(0.2104542553*l + 0.7936177850*m - 0.0040720468*s, 1.9779984951*l - 2.4285922050*m + 0.4505937099*s, 0.0259040371*l + 0.7827717662*m - 0.8086757660*s);
+}
+vec3 bLin(vec3 c){
+  float l = c.x + 0.3963377774*c.y + 0.2158037573*c.z, m = c.x - 0.1055613458*c.y - 0.0638541728*c.z, s = c.x - 0.0894841775*c.y - 1.2914855480*c.z;
+  l = l*l*l; m = m*m*m; s = s*s*s;
+  return vec3(4.0767416621*l - 3.3077115913*m + 0.2309699292*s, -1.2684380046*l + 2.6097574011*m - 0.3413193965*s, -0.0041960863*l - 0.7034186147*m + 1.7076147010*s);
+}`;
+
+// Làm mịn song phương tách lớp, chỉ chạy trong vùng mặt; bán kính theo cỡ khuôn mặt tại điểm đó.
+const FS_BSMOOTH = COMMON + BEAUTY_COMMON + `
+uniform sampler2D u_src; uniform vec2 u_dir; uniform float u_sr; uniform float u_long; uniform float u_fallbackFace;
+void main(){
+  vec2 tp = fragPx(); ivec2 p = ivec2(tp); ivec2 ts = textureSize(u_src, 0);
+  vec3 c = texelFetch(u_src, p, 0).rgb;
+  vec2 uv = maskUV(tp);
+  float ir = inRect(uv);
+  vec4 a = texture(u_mask1, uv) * ir, b = texture(u_mask2, uv) * ir;
+  float act = max(max(a.r, a.g), b.b);
+  float fs = u_noLm > 0.5 ? u_fallbackFace : b.a;
+  if (act < 0.004 || fs <= 0.0){ o = vec4(c, 1.0); return; }
+  float sigma = max(0.8, 0.018 * fs * u_long * u_scale);
+  float stp = max(1.0, 2.5 * sigma / 12.0);
+  int R = min(12, int(ceil(2.5 * sigma / stp)));
+  vec3 acc = vec3(0.0); float ws = 0.0;
+  for (int i = -R; i <= R; i++){
+    float d = float(i) * stp;
+    ivec2 q = clamp(p + ivec2(round(u_dir * d)), ivec2(0), ts - 1);
+    vec3 v = texelFetch(u_src, q, 0).rgb;
+    vec3 dc = v - c;
+    float w = exp(-d * d / (2.0 * sigma * sigma) - dot(dc, dc) / (2.0 * u_sr * u_sr));
+    acc += v * w; ws += w;
+  }
+  o = vec4(acc / ws, 1.0);
+}`;
+
+const FS_BEAUTY = COMMON + BEAUTY_COMMON + `
+uniform sampler2D u_src; uniform sampler2D u_sm;
+uniform float u_skin, u_bright, u_eyes, u_teeth, u_lips, u_blush, u_under, u_brows;
+uniform vec3 u_lip; // (a, b, tự nhiên?)
+void main(){
+  vec2 tp = fragPx(); ivec2 p = ivec2(tp);
+  vec3 c = texelFetch(u_src, p, 0).rgb;
+  vec2 uv = maskUV(tp);
+  float ir = inRect(uv);
+  vec4 a = texture(u_mask1, uv) * ir, b = texture(u_mask2, uv) * ir;
+  if (max(max(max(a.r, a.g), max(a.b, a.a)), max(max(b.r, b.g), b.b)) < 0.004){ o = vec4(c, 1.0); return; }
+  vec3 sm = texelFetch(u_sm, p, 0).rgb;
+  vec3 L0 = bOk(s2l(c)), Ls = bOk(s2l(sm));
+  vec3 L = L0;
+  float d = L0.x - Ls.x;                       // chi tiết (lỗ chân lông, mụn, nếp)
+  float sk = a.r * mix(0.35, 1.0, skinMask(c));
+  // Da: giữ một phần chi tiết để không bị "nhựa"; đốm tối (mụn, thâm) bị xóa mạnh hơn.
+  float keep = mix(0.6, 0.22, u_skin);
+  if (d < 0.0) keep *= mix(1.0, 0.35, smoothstep(0.012, 0.05, -d));
+  float k = sk * smoothstep(0.0, 0.25, u_skin) ;
+  L.x = mix(L0.x, Ls.x + d * keep, k);
+  L.yz = mix(L0.yz, Ls.yz, k * 0.85 * u_skin);
+  float roll = 1.0 - smoothstep(0.78, 0.96, L.x);
+  L.x += (u_bright * 0.055 * sk + u_under * 0.07 * b.r) * roll;
+  L.yz *= 1.0 - 0.3 * u_under * b.r;
+  // Mắt: tăng tương phản cục bộ, làm trắng lòng trắng (bớt đỏ)
+  float e = a.g * u_eyes;
+  L.x += e * (0.9 * d + 0.035 * smoothstep(0.5, 0.78, L0.x));
+  L.y -= e * max(L.y, 0.0) * 0.5 * smoothstep(0.55, 0.78, L0.x);
+  // Lông mày: đậm và rõ hơn ở sợi lông (tối hơn nền)
+  float br = b.b * u_brows;
+  L.x -= br * (0.05 * smoothstep(0.0, 0.03, -d) + 0.6 * max(-d, 0.0));
+  // Răng: chỉ phần sáng, không đỏ (tránh lợi, môi)
+  float t = a.a * u_teeth * smoothstep(0.5, 0.68, L0.x) * (1.0 - smoothstep(0.035, 0.08, L0.y));
+  L.z = mix(L.z, min(L.z, 0.004), t * 0.85);
+  L.y *= 1.0 - 0.45 * t;
+  L.x += t * 0.035 * roll;
+  // Môi
+  float lp = a.b * u_lips;
+  if (lp > 0.001){
+    float C = length(L.yz);
+    vec2 tgt = u_lip.z > 0.5 ? normalize(L.yz + vec2(1e-4)) * max(C * 1.35, 0.09) : u_lip.xy;
+    L.yz = mix(L.yz, tgt, lp * (u_lip.z > 0.5 ? 0.8 : 0.55));
+    if (u_lip.z < 0.5) L.x -= lp * 0.03;
+  }
+  // Má hồng (chỉ trên da)
+  float bl = b.g * u_blush * sk;
+  L.yz += vec2(0.05, 0.012) * bl;
+  L.x -= 0.012 * bl;
+  o = vec4(l2s(clamp(bLin(L), 0.0, 1.0)), 1.0);
+}`;
+
 export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -535,6 +639,7 @@ export class Renderer {
       geo: this._prog(FS_GEO), lum: this._prog(FS_LUM), bilat: this._prog(FS_BILAT), gauss: this._prog(FS_GAUSS),
       denoise: this._prog(FS_DENOISE), main: this._prog(FS_MAIN), sharp: this._prog(FS_SHARP),
       cbilat: this._prog(FS_CBILAT), dog: this._prog(FS_DOG), toon: this._prog(FS_TOON),
+      bsmooth: this._prog(FS_BSMOOTH), beauty: this._prog(FS_BEAUTY),
     };
     this.targets = new Map();
     this.baseKey = null;
@@ -608,6 +713,75 @@ export class Renderer {
     return t;
   }
 
+  // Mặt nạ làm đẹp: {key, w, h, rect:[x,y,w,h] chuẩn hóa theo ảnh nguồn, m1, m2: Uint8Array RGBA, noLm, maxFace}.
+  setBeautyMasks(M) {
+    const gl = this.gl;
+    if (this.beauty && this.beauty.key === M.key) return;
+    if (this.beauty) { gl.deleteTexture(this.beauty.t1); gl.deleteTexture(this.beauty.t2); }
+    const up = (data) => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, M.w, M.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    this.beauty = { key: M.key, t1: up(M.m1), t2: up(M.m2), rect: M.rect, noLm: !!M.noLm, maxFace: M.maxFace || 0.25 };
+  }
+  static beautyOn(recipe) {
+    const b = recipe.beauty;
+    return !!(b && b.maskKey && ['skin', 'bright', 'eyes', 'teeth', 'lips', 'blush', 'under', 'brows'].some((k) => b[k] > 0));
+  }
+  beautyMargin(recipe) {
+    if (!Renderer.beautyOn(recipe) || !this.beauty) return 0;
+    return Math.ceil(2.5 * 0.018 * this.beauty.maxFace * Math.max(this.W, this.H)) + 4;
+  }
+
+  _beautyUniforms(p, geo, tileOrigin, scale) {
+    const gl = this.gl, B = this.beauty;
+    gl.uniform2f(p.loc.u_tileOrigin, tileOrigin[0], tileOrigin[1]);
+    gl.uniform1f(p.loc.u_scale, scale);
+    gl.uniform2f(p.loc.u_outSize, geo.outW, geo.outH);
+    gl.uniform3fv(p.loc.u_m0, geo.m0); gl.uniform3fv(p.loc.u_m1, geo.m1);
+    gl.uniform2f(p.loc.u_srcSize, this.W, this.H);
+    gl.uniform4fv(p.loc.u_mRect, B.rect);
+    gl.uniform1f(p.loc.u_noLm, B.noLm ? 1 : 0);
+    if (p.loc.u_nFaces) gl.uniform1i(p.loc.u_nFaces, 0);
+    this._bind(p, 'u_mask1', B.t1, 6);
+    this._bind(p, 'u_mask2', B.t2, 7);
+  }
+
+  // Làm đẹp: srcT → target (null = canvas).
+  _beauty(b, geo, srcT, tw, th, tileOrigin, scale, final, flip) {
+    const gl = this.gl;
+    const ps = this.progs.bsmooth;
+    const t1 = this._target('bsm1', tw, th), t2 = this._target('bsm2', tw, th);
+    const sr = 0.045 + 0.06 * (b.skin || 0) / 100;
+    for (const [src, dst, dir] of [[srcT, t1, [1, 0]], [t1, t2, [0, 1]]]) {
+      gl.useProgram(ps);
+      this._bind(ps, 'u_src', src.tex, 0);
+      this._beautyUniforms(ps, geo, tileOrigin, scale);
+      gl.uniform2f(ps.loc.u_dir, dir[0], dir[1]);
+      gl.uniform1f(ps.loc.u_sr, sr);
+      gl.uniform1f(ps.loc.u_long, Math.max(this.W, this.H));
+      gl.uniform1f(ps.loc.u_fallbackFace, this.beauty.maxFace);
+      this._draw(ps, dst, tw, th);
+    }
+    const pb = this.progs.beauty;
+    gl.useProgram(pb);
+    this._bind(pb, 'u_src', srcT.tex, 0);
+    this._bind(pb, 'u_sm', t2.tex, 1);
+    this._beautyUniforms(pb, geo, tileOrigin, scale);
+    const f = (k) => Math.max(0, (b[k] || 0) / 100);
+    for (const k of ['skin', 'bright', 'eyes', 'teeth', 'lips', 'blush', 'under', 'brows']) gl.uniform1f(pb.loc['u_' + k], this.beauty.noLm && !['skin', 'bright'].includes(k) ? 0 : f(k));
+    const lc = b.lipLab || null;
+    gl.uniform3f(pb.loc.u_lip, lc ? lc[0] : 0, lc ? lc[1] : 0, lc ? 0 : 1);
+    this._draw(pb, final, tw, th, flip);
+  }
+
   // source: ImageBitmap gốc (full-res). preview: ImageBitmap đã thu nhỏ để xem trước.
   setSource(source, preview) {
     const gl = this.gl;
@@ -617,6 +791,7 @@ export class Renderer {
     this.srcTex = this._uploadImage(preview, true);
     this.previewScale = preview.width / source.width;
     this.baseKey = null;
+    if (this.beauty) { this.gl.deleteTexture(this.beauty.t1); this.gl.deleteTexture(this.beauty.t2); this.beauty = null; }
   }
 
   // Hình học: trả về kích thước ảnh xuất và ma trận affine (điểm ảnh xuất -> điểm ảnh nguồn).
@@ -766,8 +941,11 @@ export class Renderer {
     gl.uniform4fv(pm.loc.u_faces, fv);
     gl.uniform1i(pm.loc.u_nFaces, faces.length);
     this._draw(pm, mainT, tw, th);
+    const beauty = Renderer.beautyOn(recipe) && this.beauty && this.beauty.key === recipe.beauty.maskKey;
     if (recipe.cartoon && recipe.cartoon.style && recipe.cartoon.style !== 'none') {
-      this._cartoon(recipe.cartoon, geo, mainT, tw, th, tileOrigin, scale, fv, faces.length, final, flip);
+      let src = mainT;
+      if (beauty) { src = this._target('beautyT', tw, th); this._beauty(recipe.beauty, geo, mainT, tw, th, tileOrigin, scale, src, false); }
+      this._cartoon(recipe.cartoon, geo, src, tw, th, tileOrigin, scale, fv, faces.length, final, flip);
       return;
     }
     const ps = this.progs.sharp;
@@ -775,6 +953,12 @@ export class Renderer {
     const sAmt = (P.sharpen / 100) * 1.8 * (scale < 1 ? Math.min(1, Math.max(0.45, scale * 1.5)) : 1);
     gl.uniform1f(ps.loc.u_amount, sAmt);
     gl.uniform1f(ps.loc.u_thr, 0.006 + 1.5 * noiseSigma * Math.min(1, scale) * (1 - P.denoise / 150));
+    if (beauty) {
+      const sh = this._target('sharpT', tw, th);
+      this._draw(ps, sh, tw, th, false);
+      this._beauty(recipe.beauty, geo, sh, tw, th, tileOrigin, scale, final, flip);
+      return;
+    }
     this._draw(ps, final, tw, th, flip);
   }
 
@@ -923,7 +1107,7 @@ export class Renderer {
     const outCanvas = document.createElement('canvas');
     outCanvas.width = OW; outCanvas.height = OH;
     const ctx = outCanvas.getContext('2d');
-    const M = 8 + Renderer.cartoonMargin(recipe.cartoon, geo);
+    const M = 8 + Renderer.cartoonMargin(recipe.cartoon, geo) + this.beautyMargin(recipe);
     const T = Math.min(2048, this.maxTex - 2 * M - 64);
     const cols = Math.ceil(OW / T), rows = Math.ceil(OH / T);
     let done = 0;
