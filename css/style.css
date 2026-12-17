@@ -150,6 +150,9 @@ th { color: var(--muted); font-weight: 500; }
 .chip:hover:not(:disabled) { border-color: #4a5260; }
 .chip:disabled { opacity: .45; cursor: default; }
 .said { font-size: 13.5px; min-height: 20px; }
+#bgModes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#bgPickBtn { justify-content: center; }
+body.cut-mode #comp { background: repeating-conic-gradient(#3a3f48 0 25%, #2a2e35 0 50%) 0 0/18px 18px; }
 .my-styles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .my-styles #myStyles { display: contents; }
 .style-chip { display: inline-flex; align-items: center; }

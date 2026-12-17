@@ -143,7 +143,7 @@ async function openFile(file) {
     renderer.setSource(bitmap, preview);
     S.manual = {}; S.strength = 1; $('strength').value = 100; $('strengthVal').textContent = '100%';
     $('drop').hidden = true; $('canvasWrap').hidden = false; $('toolbar').hidden = false;
-    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S.beauty = null; S._bm = null; S.bg = null; S.bgMask = null; S.bgMaskGeo = null; S.bgCache = {}; bgShow(); S._palKey = null; S._galleryKey = null;
+    S.A = null; S.issues = []; S.recipe = { ...IDENTITY }; S.cartoon = null; S.beauty = null; S._bm = null; S.bg = null; S.bgMask = null; S.bgMaskGeo = null; S.bgCache = {}; S.bgWantImage = false; bgShow(); S._palKey = null; S._galleryKey = null;
     S.icon.points = []; S.icon.mask = null; S.icon.bgColor = null; S.icon.art = null;
     $('simpleIcon').hidden = true;
     render();
@@ -1189,7 +1189,17 @@ init();
 window.LumiPix = { state: S, get renderer() { return renderer; } };
 
 // ---------------------------------------------------------------- chế độ đơn giản
-const UNSUPPORTED = /(?:^|[^\p{L}])(xóa|xoá|xoa|tẩy|tay vat|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u;
+const NOT_YET = [
+  [/(?:^|[^\p{L}])(chữ|chu|text|viết|viet|caption)(?![\p{L}])/u, 'Chèn / xóa chữ trên ảnh: LumiPix <b>chưa làm được</b>.'],
+  [/(?:^|[^\p{L}])(thon|gầy|béo|mập|nâng mũi|nang mui|cằm|cao hơn|cao hon|chân dài|chan dai|eo thon|bóp eo|bop eo|nắn|mặt nhỏ|mat nho|mặt v line|v line|vline)(?![\p{L}])/u, 'Chỉnh dáng / khuôn mặt (thon mặt, nâng mũi, kéo chân…): LumiPix <b>chưa làm</b> vì dễ làm méo ảnh. Có thể gõ <i>làm đẹp</i>, <i>mịn da</i>, <i>mắt sáng</i>, <i>son đỏ</i>.'],
+  [/(?:^|[^\p{L}])(lật|lat anh|lộn ngược|lon nguoc|đối xứng|soi gương|mirror|flip)(?![\p{L}])/u, 'Lật ảnh (soi gương): LumiPix <b>chưa có</b>. Xoay cho thẳng thì gõ <i>chỉnh thẳng</i>.'],
+  [/(?:^|[^\p{L}])(xóa|xoá|xoa|tẩy|tay|thêm người|them nguoi|bỏ người|bo nguoi)(?![\p{L}])/u, 'Xóa vật thể / xóa người: LumiPix <b>chưa làm được</b> (đang có trong kế hoạch). Muốn thay cả nền thì gõ <i>đổi phông</i>, <i>xóa phông</i>, <i>tách người</i> hoặc <i>nền trắng</i>.'],
+];
+const CHAT = {
+  thanks: '😊 Ưng rồi thì bấm <b>💾 Lưu ảnh</b> để tải về. Muốn lần sau tự làm y vậy: bấm <b>＋ Lưu kiểu này</b>.',
+  hello: '👋 Chào bạn! Gõ điều bạn muốn, ví dụ: <i>sáng hơn chút</i>, <i>ấm hơn</i>, <i>làm đẹp</i>, <i>xóa phông</i>, <i>tách người</i>, <i>làm hoạt hình</i>.',
+  help: 'LumiPix hiểu các câu như: <i>sáng/tối hơn, ấm/mát hơn, màu tươi/dịu, nét hơn, giảm nhiễu, chỉnh thẳng, cắt bố cục</i> · <i>làm đẹp, mịn da, son đỏ, má hồng, trắng răng, bớt quầng thâm</i> · <i>xóa phông, nền trắng, tách người, đổi phông</i> · <i>hoạt hình, truyện tranh, màu nước, phác thảo, đen trắng, vintage</i> · <i>làm icon, hoàn tác, ảnh gốc, lưu ảnh, lưu kiểu …</i>. Gõ nhiều ý một lúc cũng được: <i>sáng hơn, ấm hơn và mịn da</i>.',
+};
 
 function initSimple() {
   const advanced = localStorage.getItem('lumipix.mode') === 'advanced';
@@ -1245,13 +1255,14 @@ async function runPrompt(text, label) {
   if (await memCommand(text)) { if (!label) $('askInput').value = ''; return; }
   const p = parsePrompt(text);
   if (p.unknown) {
-    if (UNSUPPORTED.test(text.toLowerCase())) {
-      say('Xóa vật thể / xóa người: LumiPix <b>chưa làm được</b> (đang có trong kế hoạch). Muốn thay cả nền thì gõ <i>đổi phông</i>, <i>xóa phông</i> hoặc <i>nền trắng</i>.', 'warn');
-      return;
-    }
+    const lo = text.toLowerCase();
+    const ny = NOT_YET.find(([re]) => re.test(lo));
+    if (ny) { say(ny[1], 'warn'); return; }
     await askAI(text);
     return;
   }
+  const chat = p.actions.find((a) => a.type === 'chat');
+  if (chat) { say(CHAT[chat.kind], 'ok'); if (!label) $('askInput').value = ''; return; }
   const notes = await applyActions(p.actions);
   say('✓ ' + esc(p.understood.join(' · ')) + (notes.length ? ` <span class="muted">(${esc(notes.join('; '))})</span>` : ''), 'ok');
   if (!label) $('askInput').value = '';
@@ -1270,6 +1281,8 @@ async function applyActions(actions) {
     }
     if (a.type === 'adjust' && PARAMS[a.key]) {
       const d = PARAMS[a.key];
+      // đang đen trắng mà xin thêm màu: bỏ đen trắng trước, nếu không ảnh vẫn xám
+      if ((a.key === 'vibrance' || a.key === 'saturation') && a.delta > 0 && S.manual.saturation <= -100) { S.manual.saturation = 0; notes.push('đã bỏ đen trắng'); }
       const v = clamp((S.manual[a.key] || 0) + a.delta, d.min, d.max);
       S.manual[a.key] = round(v, a.key === 'exposure' ? 2 : 0); changed = true;
     } else if (a.type === 'set' && PARAMS[a.key]) {
@@ -1290,6 +1303,7 @@ async function applyActions(actions) {
       notes.push('gõ "tự động" để sửa lại'); changed = true;
     } else if (a.type === 'cartoon') {
       S.cartoon = a.style === 'none' ? null : autoCartoon(S.A, a.style); changed = true;
+      if (S.cartoon && S.cartoon.mode !== 'sketch' && S.manual.saturation <= -100) { S.manual.saturation = 0; notes.push('đã bỏ đen trắng để có màu'); }
     } else if (a.type === 'beautyPreset') {
       if (a.preset === 'off') S.beauty = null;
       else { S.beauty = { ...autoBeauty(S.A, a.preset), lipColor: (S.beauty && S.beauty.lipColor) || 'natural', sel: (S.beauty && S.beauty.sel) || beautySel(), preset: a.preset }; }
@@ -1304,8 +1318,8 @@ async function applyActions(actions) {
       if (BEAUTY_PARAMS[a.key].lm && !S.A.faces.length) notes.push('cần nhận diện khuôn mặt cho mục này');
       changed = true;
     } else if (a.type === 'bg') {
-      if (a.mode === 'off') { S.bg = null; bgShow(); changed = true; }
-      else if (a.mode === 'image') { $('bgFile').click(); notes.push('chọn một ảnh phong cảnh làm nền'); }
+      if (a.mode === 'off') { S.bgWantImage = false; S.bg = null; bgShow(); changed = true; }
+      else if (a.mode === 'image') { if (S.bg && S.bg.img) doBg = a; else { bgAskImage(false); notes.push('bấm nút 📁 Chọn ảnh nền rồi chọn một ảnh phong cảnh'); } }
       else { doBg = a; }
     } else if (a.type === 'icon') doIcon = true;
     else if (a.type === 'save') doSave = true;
@@ -1313,7 +1327,6 @@ async function applyActions(actions) {
   if (changed) {
     S.history.push(before);
     if (S.history.length > 40) S.history.shift();
-    if (S.cartoon && S.manual.saturation === -100 && S.cartoon.mode !== 'sketch') notes.push('hoạt hình trên ảnh đen trắng');
     syncControls();
   }
   if (doBg) { S.history.push(before); await setBg(doBg.mode, doBg.color ? { color: doBg.color } : {}); }
@@ -1338,7 +1351,7 @@ async function askAI(text) {
   const smp = await samplePromise;
   const key = AI.getKey();
   if (!smp && !key) {
-    say(`Chưa hiểu “${esc(text)}”. Thử các câu như: <i>sáng hơn chút, ấm hơn, bớt rực, mịn da, nét hơn, đen trắng, làm hoạt hình, làm icon, hoàn tác</i>. ` +
+    say(`Chưa hiểu “${esc(text)}”. Thử các câu như: <i>sáng hơn chút, ấm hơn, bớt rực, làm đẹp, mịn da, nét hơn, xóa phông, tách người, làm hoạt hình, hoàn tác</i> (gõ <i>hướng dẫn</i> để xem hết). ` +
       'Muốn Claude hiểu cả câu khó: Nâng cao → AI &amp; Chi phí → nhập khóa API.', 'warn');
     return;
   }
@@ -1477,7 +1490,7 @@ function initBg() {
   $('bgColors').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setBg('color', { color: b.dataset.c }); });
   $('bgModes').addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.mode === 'image') { $('bgFile').click(); return; }
+    if (b.dataset.mode === 'image') { if (S.bg && S.bg.img) setBg('image'); else bgAskImage(true); return; }
     setBg(b.dataset.mode);
   });
   $('bgFile').addEventListener('change', async (e) => {
@@ -1486,6 +1499,7 @@ function initBg() {
     try {
       const img = await createImageBitmap(f, { imageOrientation: 'from-image' });
       if (S.history) S.history.push(snapshot());
+      S.bgWantImage = false;
       await setBg('image', { img, imgName: f.name + ':' + f.size, scale: null, x: 0.5, y: null, blur: 0 });
       say('✓ Đã ghép vào ảnh nền mới. Kéo người trên ảnh để đổi chỗ, chỉnh "Cỡ người" cho vừa.', 'ok');
     } catch (err) { toast('Không mở được ảnh nền: ' + err.message); }
@@ -1496,7 +1510,7 @@ function initBg() {
     $('btnBgAdd').classList.toggle('active', S.bgPick);
     if (S.bgPick) say('Chạm vào phần người/vật bị thiếu trên ảnh.', 'muted');
   });
-  $('btnBgOff').addEventListener('click', () => { if (S.history) S.history.push(snapshot()); S.bg = null; bgShow(); render(); memSaveSoon(); });
+  $('btnBgOff').addEventListener('click', () => { if (S.history) S.history.push(snapshot()); S.bgWantImage = false; S.bg = null; bgShow(); render(); memSaveSoon(); });
   for (const [id, k] of [['bgScale', 'scale'], ['bgBlur', 'blur'], ['bgMatch', 'match']]) {
     $(id).addEventListener('input', () => { if (!S.bg) return; S.bg[k] = k === 'scale' ? +$(id).value / 100 : +$(id).value; bgShow(); bgSoon(); });
   }
@@ -1504,19 +1518,24 @@ function initBg() {
 
 function bgShow() {
   const B = S.bg;
-  $('bgCard').hidden = !B;
+  $('bgCard').hidden = !B && !S.bgWantImage;
+  $('bgPickBtn').hidden = !S.bgWantImage;
+  document.body.classList.toggle('cut-mode', !!(B && B.mode === 'cut'));
   document.body.classList.toggle('bg-drag', !!(B && B.mode === 'image'));
-  if (!B) { document.body.classList.remove('bg-mode'); $('comp').hidden = true; return; }
+  if (!B) { $('btnSimpleSave').textContent = '💾 Lưu ảnh'; document.body.classList.remove('bg-mode'); $('comp').hidden = true; return; }
   document.querySelectorAll('#bgModes button').forEach((b) => b.classList.toggle('active', b.dataset.mode === B.mode));
   $('bgColors').hidden = B.mode !== 'color';
+  $('bgBlurRow').hidden = B.mode === 'cut' || B.mode === 'color';
   document.querySelectorAll('#bgColors button').forEach((b) => b.classList.toggle('active', b.dataset.c === B.color));
   $('bgScaleRow').hidden = B.mode !== 'image';
   $('bgMatchRow').hidden = B.mode !== 'image';
   $('btnBgAdd').hidden = B.mode === 'image';
+  $('btnSimpleSave').textContent = B.mode === 'cut' ? '💾 Lưu PNG' : '💾 Lưu ảnh';
   if (B.scale != null) { $('bgScale').value = Math.round(B.scale * 100); $('bgScaleV').textContent = Math.round(B.scale * 100) + '%'; }
   $('bgBlur').value = B.blur; $('bgBlurV').textContent = B.blur;
   $('bgMatch').value = B.match; $('bgMatchV').textContent = B.match;
   $('bgNote').textContent = B.mode === 'image' ? 'Kéo người trên ảnh để đổi vị trí. Giữ nút "Giữ xem gốc" để so với ảnh gốc.'
+    : B.mode === 'cut' ? 'Người đã được tách khỏi nền (ô caro = trong suốt). Lưu ra PNG để dán vào chỗ khác, hoặc bấm "Ảnh nền…" để ghép vào cảnh khác.'
     : B.mode === 'blur' ? 'Phông phía sau được làm mờ như chụp bằng máy ảnh ống kính lớn.' : 'Nền màu kiểu phòng chụp, sáng nhẹ ở giữa.';
 }
 
@@ -1526,7 +1545,7 @@ async function setBg(mode, extra = {}) {
   S.bg.mode = mode;
   if (mode === 'blur' && !('blur' in extra) && S.bg.blur < 25) S.bg.blur = 55;
   Object.assign(S.bg, extra);
-  if (mode === 'image' && !S.bg.img) { $('bgFile').click(); return; }
+  if (mode === 'image' && !S.bg.img) { bgAskImage(true); return; }
   if (!(await ensurePersonMask())) { S.bg = null; bgShow(); return; }
   bgShow();
   memSaveSoon();
@@ -1618,6 +1637,7 @@ async function bgBuild(maxSide, fast = false) {
       const filled = fillBehind(C.person, C.alpha, rad * (C.person.width / FW));
       bg = blurCanvas(filled, rad * (C.person.width / FW));
     } else if (B.mode === 'color') bg = colorBackdrop(FW, FH, B.color);
+    else if (B.mode === 'cut') bg = makeCanvas(FW, FH);
     else {
       bg = makeCanvas(FW, FH);
       const bx = bg.getContext('2d'); bx.imageSmoothingQuality = 'high';
@@ -1641,7 +1661,7 @@ async function bgBuild(maxSide, fast = false) {
     dest = { sx, sy, sw, sh, w: dw, h: dh, x: B.x * FW - dw / 2, y: B.y * FH - dh };
   } else dest = { sx: 0, sy: 0, sw: PW, sh: PH, x: 0, y: 0, w: FW, h: FH };
   const shadow = B.mode === 'image' && dest.y + dest.h < FH - 2 ? 0.8 : 0;
-  const wrap = fast ? 0 : B.mode === 'image' ? 0.45 : B.mode === 'color' ? 0.15 : 0.25;
+  const wrap = fast || B.mode === 'cut' ? 0 : B.mode === 'image' ? 0.45 : B.mode === 'color' ? 0.15 : 0.25;
   return composite({ bg: C.bg, person: C.layer, dest, wrap, shadow, W: FW, H: FH });
 }
 
@@ -1672,10 +1692,12 @@ async function saveBgImage() {
   busy(true, 'Đang ghép ảnh độ phân giải cao…');
   try {
     await nextFrame();
-    const c = await bgBuild(4096);
-    const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.94));
+    let c = await bgBuild(4096);
+    const cut = S.bg.mode === 'cut';
+    if (cut) c = cropToAlpha(c);
+    const blob = await new Promise((res) => c.toBlob(res, cut ? 'image/png' : 'image/jpeg', 0.94));
     memRecordHabit();
-    download(blob, `${S.name}_doiphong.jpg`);
+    download(blob, cut ? `${S.name}_tachnguoi.png` : `${S.name}_doiphong.jpg`);
     toast(`Đã lưu ${c.width}×${c.height} px.`);
     S.bgCache.pKey = null; S.bgCache.bKey = null; // trả bộ nhớ đệm về cỡ xem trước
     bgSoon(50);
@@ -1867,4 +1889,25 @@ function renderMemory() {
   };
   $('memHabits').innerHTML = on ? line('chan_dung', 'Ảnh có người') + line('khac', 'Ảnh khác') : '<li>Đang tắt: không ghi nhận, không tự áp.</li>';
   $('btnForgetEdit').hidden = !S.fp;
+}
+
+// Hiện nút chọn ảnh nền (bấm trực tiếp nên điện thoại không chặn hộp chọn ảnh).
+function bgAskImage(tryOpen) {
+  S.bgWantImage = true;
+  bgShow();
+  $('bgCard').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (tryOpen) $('bgFile').click();
+}
+
+// Cắt sát vùng có người (alpha > 0) và chừa lề 2%.
+function cropToAlpha(c) {
+  const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return c;
+  const pad = Math.round(Math.max(W, H) * 0.02);
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W - 1, x1 + pad); y1 = Math.min(H - 1, y1 + pad);
+  const o = makeCanvas(x1 - x0 + 1, y1 - y0 + 1);
+  o.getContext('2d').drawImage(c, -x0, -y0);
+  return o;
 }

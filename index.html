@@ -65,12 +65,14 @@
         <div class="seg" id="bgModes">
           <button type="button" data-mode="blur">Làm mờ phông</button>
           <button type="button" data-mode="color">Nền màu</button>
+          <button type="button" data-mode="cut">Tách người</button>
           <button type="button" data-mode="image">Ảnh nền…</button>
         </div>
+        <label class="btn accent" id="bgPickBtn" for="bgFile" hidden>📁 Chọn ảnh nền từ máy</label>
         <input type="file" id="bgFile" accept="image/*" hidden>
         <div class="swatches" id="bgColors"></div>
         <div class="slider" id="bgScaleRow"><div class="row"><b>Cỡ người</b><span id="bgScaleV"></span></div><input type="range" id="bgScale" min="20" max="150" step="1"></div>
-        <div class="slider"><div class="row"><b>Độ mờ phông</b><span id="bgBlurV"></span></div><input type="range" id="bgBlur" min="0" max="100" step="1"></div>
+        <div class="slider" id="bgBlurRow"><div class="row"><b>Độ mờ phông</b><span id="bgBlurV"></span></div><input type="range" id="bgBlur" min="0" max="100" step="1"></div>
         <div class="slider" id="bgMatchRow"><div class="row"><b>Hòa màu người với cảnh</b><span id="bgMatchV"></span></div><input type="range" id="bgMatch" min="0" max="100" step="1"></div>
         <button class="btn" id="btnBgAdd" type="button">➕ Thiếu một phần? Bấm đây rồi chạm vào chỗ đó trên ảnh</button>
         <p class="muted small" id="bgNote"></p>
